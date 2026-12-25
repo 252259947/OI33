@@ -486,7 +486,7 @@ exports.apply = async function(ctx) {
   for (const [name, uid, priv] of [['nobody',0,PRIV.PRIV_DEFAULT],['qa_admin',2,PRIV.PRIV_ALL],['qa_coach',3,PRIV.PRIV_DEFAULT],['qa_student',4,PRIV.PRIV_DEFAULT],['qa_outsider',5,PRIV.PRIV_DEFAULT],['qa_new',6,PRIV.PRIV_DEFAULT],['qa_other_coach',7,PRIV.PRIV_DEFAULT],['qa_power_student',8,PRIV.PRIV_DEFAULT],['qa_coach_no_file',9,PRIV.PRIV_DEFAULT & ~PRIV.PRIV_CREATE_FILE],['qa_learning_student',10,PRIV.PRIV_DEFAULT],['qa_name_student',11,PRIV.PRIV_DEFAULT]]) {
     users[name] = await UserModel.create(name + '@fixture.invalid', name, ${JSON.stringify(password)}, uid, '127.0.0.1', uid === 0 ? priv | PRIV.PRIV_REGISTER_USER : priv);
   }
-  await DomainModel.addRole('system', 'coach', PERM.PERM_DEFAULT | PERM.PERM_CREATE_HOMEWORK | PERM.PERM_EDIT_HOMEWORK_SELF);
+  await DomainModel.addRole('system', 'coach', PERM.PERM_DEFAULT | PERM.PERM_CREATE_HOMEWORK | PERM.PERM_EDIT_HOMEWORK_SELF | PERM.PERM_EDIT_PROBLEM);
   await DomainModel.setUserRole('system', 3, 'coach', true);
   await DomainModel.setUserRole('system', 7, 'coach', true);
   await DomainModel.setUserRole('system', 9, 'coach', true);
@@ -712,7 +712,7 @@ exports.apply = async function(ctx) {
   await checkLearningUx({ db, check, actors: { admin, coach, otherCoach, student, applicant, outsider, learningStudent },
     fixtureData, session, login });
   await checkEditorSettings({ db, check, actors: { student, outsider }, fixtureData, session, login });
-  await checkChallengeSettings({ check, student, session, login, fixtureData, password });
+  await checkChallengeSettings({ check, db, student, coach, session, login, fixtureData, password });
   await checkAccountUsername({ db, check, session, login, password });
   await checkPublicStudentIdentity({ db, check, actors: { student, coach, admin }, fixtureData, session, login, report });
   await checkStudentScoreboardIdentity({ db, check, actors: { student, applicant, admin }, fixtureData });

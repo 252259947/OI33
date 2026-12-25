@@ -6,6 +6,7 @@
     <div class="section">
       <div class="section__body">
         <form method="post">
+          <input type="hidden" name="csrfToken" value="{{ csrfToken }}">
           <div class="row">
             <div class="medium-3 columns">
               <label>
@@ -34,7 +35,7 @@
           <div class="row">
           {{ form.form_text({
                row:false,
-               columns:9,
+               columns:6 if oi33ChallengeForm else 9,
                label:'Tags',
                help_text:'Split by \', \'.',
                name:'tag',
@@ -47,6 +48,19 @@
             </select>
           </div>
           {{ form.form_end({row:false, help_text:'洛谷难度标识'}) }}
+          {% if oi33ChallengeForm %}
+          <div class="medium-3 columns form__item end">
+            <input type="hidden" name="oi33OriginalChallengeMinutes" value="{{ oi33ChallengeForm.minutes }}">
+            <label>挑战时长（分钟）
+              <div class="textbox-container">
+                <input class="textbox" name="oi33ChallengeMinutes" type="number" min="1" step="1"
+                       max="{{ oi33ChallengeForm.maxMinutes }}" value="{{ oi33ChallengeForm.minutes }}"
+                       placeholder="{{ oi33ChallengeForm.defaultMinutes }}" aria-describedby="oi33-challenge-help">
+              </div>
+            </label>
+            <p class="help-text" id="oi33-challenge-help">留空恢复默认 {{ oi33ChallengeForm.defaultMinutes }} 分钟</p>
+          </div>
+          {% endif %}
           </div>
           <div class="section__tab-container nojs--hide">
           <div class="section__tab-header-wrapper">

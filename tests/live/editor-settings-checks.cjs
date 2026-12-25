@@ -1,5 +1,5 @@
 // Runs only inside hydro-smoke's isolated 8899 / 27019 synthetic fixture.
-// Only fixture preferences and the isolated site's challenge setting are changed.
+// Edits below apply only to synthetic accounts and problems.
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 
@@ -10,31 +10,59 @@ function problemContext(html) {
   return JSON.parse(vm.runInNewContext(literal, Object.create(null), { timeout: 1000 }));
 }
 
-exports.checkChallengeSettings = async function ({ check, student, session, login, fixtureData, password }) {
-  const route = '/manage/setting', key = 'oi33.challengeMinutes';
-  const post = (actor, value) => actor(route, { [key]: value });
-  const minutes = async (pid) => {
-    const detail = await student(`/p/${pid}`, null, { html: true });
+exports.checkChallengeSettings = async function ({ check, db, student, coach, session, login, fixtureData, password }) {
+  const { pid, otherPid } = fixtureData;
+  const route = `/p/${pid}/edit`;
+  const field = 'oi33ChallengeMinutes';
+  const change = (minutes, previous = 8) => ({ [field]: String(minutes), oi33OriginalChallengeMinutes: String(previous) });
+  const body = { title: 'QA problem', pid: 'QA1', content: 'Synthetic fixture only', tag: '', hidden: 'off' };
+  const submit = (actor, extra = {}) => actor(route, { ...body, ...extra });
+  const minutes = async (id) => {
+    const detail = await student(`/p/${id}`, null, { html: true });
     return problemContext(detail.body.raw || '')?.oi33ChallengeMinutes;
   };
-  const { pid, otherPid } = fixtureData;
-  const line = `system/${pid} 12`;
-  check('students cannot change a problem duration through system settings',
-    (await post(student, line)).status === 403 && await minutes(pid) === 8);
   const admin = session();
   await login(admin, 'qa_admin');
-  await admin(route, null, { html: true });
+  const editor = async actor => (await actor(route, null, { html: true })).body.raw || '';
+  const form = await editor(admin);
+  check('only a site admin gets the duration control with default 8 on problem edit',
+    /name="oi33ChallengeMinutes"[^>]*value="8"/.test(form) && form.includes('name="csrfToken"'));
+  const teacherForm = await editor(coach);
+  check('a coach with edit permission gets the native editor without any duration controls',
+    teacherForm.includes('name="title"') && !teacherForm.includes('name="oi33ChallengeMinutes"')
+      && !teacherForm.includes('name="oi33OriginalChallengeMinutes"'));
+  check('student and teacher requests cannot set a duration or partially change the title',
+    (await submit(student, change(15))).status === 403
+      && (await submit(coach, { ...change(15), title: 'Denied edit' })).status === 403
+      && await minutes(pid) === 8 && !(await editor(admin)).includes('Denied edit'));
+  for (const invalid of ['0', '1.5', '181']) {
+    check(`invalid challenge limit ${invalid} is rejected before a problem update`,
+      (await submit(admin, { ...change(invalid), title: 'Rejected title' })).status === 403
+        && !(await editor(admin)).includes('Rejected title') && await minutes(pid) === 8);
+  }
+  check('failed native edit cannot leave a duration override',
+    (await submit(admin, { ...change(15), pid: 'QA2' })).status >= 400 && await minutes(pid) === 8);
+  check('the admin can save one duration for both aliases without touching other problems',
+    (await submit(admin, change(12))).status < 400 && await minutes(pid) === 12
+      && await minutes('QA1') === 12 && await minutes(otherPid) === 8
+      && /name="oi33ChallengeMinutes"[^>]*value="12"/.test(await editor(admin)));
+  check('a coach can still edit a title while preserving the administrator-set limit',
+    (await submit(coach, { title: 'Updated by coach' })).status < 400
+      && (await editor(admin)).includes('Updated by coach') && await minutes(pid) === 12);
+  check('stale edits cannot overwrite a newer limit',
+    (await submit(admin, change(5))).status === 403 && await minutes(pid) === 12);
+  check('an unchanged field in an older tab leaves a newer duration intact',
+    (await submit(admin, change(8))).status < 400 && await minutes(pid) === 12);
+  await admin('/manage/setting', null, { html: true });
   await admin('/user/sudo', { password });
-  const form = await admin(route, null, { html: true });
-  check('the protected system settings form exposes the problem overrides to administrators',
-    form.status === 200 && form.body.raw?.includes(`name="${key}"`));
-  check('a site override applies to both problem aliases and leaves other problems at eight minutes',
-    (await post(admin, line)).status < 400 && await minutes(pid) === 12
-      && await minutes('QA1') === 12 && await minutes(otherPid) === 8);
-  check('a duplicate override is refused before settings are written',
-    (await post(admin, line + '\n' + line)).status === 403 && await minutes(pid) === 12);
-  check('clearing the overrides restores the eight minute limit',
-    (await post(admin, '')).status < 400 && await minutes(pid) === 8);
+  const settings = await admin('/manage/setting', null, { html: true });
+  check('the old bulk system setting is absent',
+    settings.status === 200 && !settings.body.raw?.includes('name="oi33.challengeMinutes"'));
+  check('a blank limit restores 8 and removes the override',
+    (await submit(admin, change('', 12))).status < 400 && await minutes(pid) === 8
+      && await db.collection('oi33_problem_challenge').countDocuments({}) === 0);
+  check('only the two successful challenge changes were logged',
+    await db.collection('oi33_log').countDocuments({ action: 'problem_challenge_minutes', operator: 2 }) === 2);
 };
 
 exports.checkEditorSettings = async function ({ db, check, actors, fixtureData, session, login }) {

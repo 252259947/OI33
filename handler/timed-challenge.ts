@@ -1,45 +1,56 @@
-import { Context, SettingModel, SystemModel, ValidationError } from 'hydrooj';
-import { challengeMinutes, DEFAULT_CHALLENGE_MINUTES, isChallengeMinutes, MAX_CHALLENGE_MINUTES } from '../model/challenge-policy';
+import { Context, ForbiddenError, ValidationError } from 'hydrooj';
+import { isAccountAdmin } from '../model/account-password';
+import { DEFAULT_CHALLENGE_MINUTES, isChallengeMinutes, MAX_CHALLENGE_MINUTES } from '../model/challenge-policy';
+import { clearProblemChallenge, problemChallengeMinutes, saveProblemChallenge, staleDuration } from '../model/problem-challenge';
+import { requireAccountMutationOrigin } from './enrollment';
 
-const key = 'oi33.challengeMinutes';
-const help = `默认每题 ${DEFAULT_CHALLENGE_MINUTES} 分钟。每行填写“域 ID/题目数字 ID 分钟数”，例如 system/2 12 表示主域中 ID 为 2 的题目限时 12 分钟。时长为 1 至 ${MAX_CHALLENGE_MINUTES} 的整数，删除该行即可恢复默认。`;
-
-// Use the canonical document ID so aliases, renames and contest links agree.
-function parseOverrides(value: string) {
-    const entries = new Map<string, number>();
-    if (typeof value !== 'string') throw new ValidationError(key, null, help);
-    for (const [index, line] of value.split(/\r?\n/).entries()) {
-        if (!line.trim()) continue;
-        const match = line.trim().match(/^([^\/\s]+\/([1-9]\d*))\s+([1-9]\d*)$/);
-        if (!match || !Number.isSafeInteger(+match[2]) || !isChallengeMinutes(+match[3]) || entries.has(match[1])) {
-            throw new ValidationError(key, null, `第 ${index + 1} 行格式有误或题目重复。${help}`);
-        }
-        entries.set(match[1], +match[3]);
+function parseMinutes(value: unknown) {
+    const minutes = typeof value === 'string' && /^\d{1,3}$/.test(value) ? Number(value) : value;
+    if (!isChallengeMinutes(minutes)) {
+        throw new ValidationError('挑战时长', null, `请输入 1 至 ${MAX_CHALLENGE_MINUTES} 之间的整数分钟。`);
     }
-    return entries;
+    return minutes;
 }
 
 export function apply(ctx: Context) {
-    // Hydro's own system settings page requires PRIV_EDIT_SYSTEM and sudo.
-    ctx.inject(['setting'], (c) => {
-        c.setting.SystemSetting(SettingModel.Setting('setting_basic', key, '', 'textarea', '限时挑战单题时长', help));
-    });
-    ctx.on('handler/before/SystemSetting#post', (h: any) => {
-        const value = h.args.oi33?.challengeMinutes;
-        if (value !== undefined) parseOverrides(value);
-    });
-
-    let cached: unknown;
-    let overrides = new Map<string, number>();
-    ctx.on('handler/after/ProblemDetail#get', (h: any) => {
+    ctx.on('handler/after/ProblemDetail#get', async (h: any) => {
         if (!h.pdoc || h.response.template !== 'problem_detail.html' || h.response.redirect
             || h.response.status >= 300 || !h.UiContext) return;
-        const raw = SystemModel.get(key) ?? '';
-        if (raw !== cached) {
-            // A malformed out-of-band setting must not break any problem page.
-            try { overrides = parseOverrides(raw); } catch { overrides = new Map(); }
-            cached = raw;
-        }
-        h.UiContext.oi33ChallengeMinutes = challengeMinutes(overrides.get(`${h.pdoc.domainId}/${h.pdoc.docId}`));
+        h.UiContext.oi33ChallengeMinutes = await problemChallengeMinutes(h.pdoc);
     });
+
+    ctx.on('handler/after/ProblemEdit#get', async (h: any) => {
+        if (!h.pdoc || h.response.template !== 'problem_edit.html' || h.response.redirect || h.response.status >= 300) return;
+        h.response.addHeader('Cache-Control', 'private, no-store');
+        if (!isAccountAdmin(h.user)) return;
+        h.response.body.oi33ChallengeForm = {
+            minutes: await problemChallengeMinutes(h.pdoc),
+            defaultMinutes: DEFAULT_CHALLENGE_MINUTES,
+            maxMinutes: MAX_CHALLENGE_MINUTES,
+        };
+    });
+
+    ctx.on('handler/before/ProblemEdit#post', async (h: any) => {
+        const body = h.request.body;
+        if (h.args.operation || body?.oi33ChallengeMinutes === undefined) return;
+        if (!isAccountAdmin(h.user) || !h.domain?._id || h.domain._id !== h.pdoc?.domainId || h.args.domainId !== h.domain._id) {
+            throw new ForbiddenError('仅 OJ 站点管理员可以修改本题的挑战时长。');
+        }
+        requireAccountMutationOrigin(h);
+        const minutes = body.oi33ChallengeMinutes === '' ? DEFAULT_CHALLENGE_MINUTES : parseMinutes(body.oi33ChallengeMinutes);
+        const previous = parseMinutes(body.oi33OriginalChallengeMinutes);
+        // Editing a title from an old tab must not reset a newer duration.
+        if (minutes === previous) return;
+        if (previous !== await problemChallengeMinutes(h.pdoc)) throw staleDuration();
+        h.oi33ChallengeChange = { previous, minutes };
+    });
+
+    ctx.on('handler/after/ProblemEdit#post', async (h: any) => {
+        const change = h.oi33ChallengeChange;
+        // Only persist after the native problem editor has accepted the edit.
+        if (!change || !h.response.redirect || h.response.status >= 400) return;
+        await saveProblemChallenge(h.pdoc, change.previous, change.minutes, h.user._id);
+    });
+
+    ctx.on('problem/delete', clearProblemChallenge);
 }

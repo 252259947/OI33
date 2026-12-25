@@ -19,49 +19,132 @@ const pending = { type: 'SCRATCHPAD_POST_SUBMIT_PENDING' };
 const done = { type: 'SCRATCHPAD_POST_SUBMIT_FULFILLED', rid };
 const fresh = () => ({ start: 1000, minutes: 1, pending: [] });
 
-test('site overrides follow the server problem identity only and do not expose other durations', () => {
-    const code = buildSync({ entryPoints: [path.join(__dirname, '../handler/timed-challenge.ts')],
-        bundle: true, write: false, format: 'cjs', external: ['hydrooj'] }).outputFiles[0].text;
-    const mod = { exports: {} }, hooks = {}, settings = [];
-    let config;
-    const key = 'oi33.challengeMinutes';
+function settingsHarness() {
+    const deps = {}, hooks = {}, rows = new Map(), logs = [];
+    class ForbiddenError extends Error {}
     class ValidationError extends Error {}
-    new Function('module', 'require', code)(mod, (name) => {
-        assert.equal(name, 'hydrooj');
-        return { ValidationError, SettingModel: { Setting: (...args) => args },
-            SystemModel: { get(k) { assert.equal(k, key); return config; } } };
-    });
-    mod.exports.apply({
-        inject(services, run) { run({ setting: { SystemSetting(s) { settings.push(s); } } }); },
-        on(name, callback) { hooks[name] = callback; },
-    });
-    assert.deepEqual(settings[0].slice(0, 4), ['setting_basic', key, '', 'textarea']);
-    const validate = (value) => hooks['handler/before/SystemSetting#post']({ args: { oi33: { challengeMinutes: value } } });
-    const get = (domainId, docId, extra = {}) => {
-        const h = { pdoc: { domainId, docId }, args: { domainId: 'system', pid: 2, minutes: 90 },
-            response: { template: 'problem_detail.html' }, UiContext: {}, ...extra };
-        hooks['handler/after/ProblemDetail#get'](h);
-        return h.UiContext;
+    const matches = (row, filter) => row && Object.entries(filter).every(([key, value]) => row[key] === value);
+    const coll = {
+        async findOne(filter) { return [...rows.values()].find(row => matches(row, filter)) || null; },
+        async insertOne(row) {
+            if (rows.has(row._id)) throw Object.assign(new Error('duplicate'), { code: 11000 });
+            rows.set(row._id, row);
+        },
+        async updateOne(filter, update) {
+            const row = rows.get(filter._id);
+            if (!matches(row, filter)) return { matchedCount: 0 };
+            Object.assign(row, update.$set);
+            return { matchedCount: 1 };
+        },
+        async deleteOne(filter) {
+            return { deletedCount: Number(matches(rows.get(filter._id), filter) && rows.delete(filter._id)) };
+        },
+        async deleteMany(filter) { for (const [id, row] of rows) if (matches(row, filter)) rows.delete(id); },
     };
-    assert.deepEqual(get('system', 2), { oi33ChallengeMinutes: 8 });
-    for (const invalid of [null, 8, {}, 'system/2 0', 'system/2 -1', 'system/2 1.5', 'system/2 181',
-        'system/0 5', 'system/2 12\nsystem/2 15', 'system/2 5 1', 'system/3', 'system/9007199254740993 1']) {
-        assert.throws(() => validate(invalid), ValidationError);
+    const compile = (file) => {
+        const source = require('node:fs').readFileSync(path.join(__dirname, '..', file), 'utf8');
+        const code = require('esbuild').transformSync(source, { loader: 'ts', format: 'cjs' }).code;
+        const mod = { exports: {} };
+        new Function('module', 'require', code)(mod, name => {
+            assert.ok(deps[name], 'unexpected dependency ' + name);
+            return deps[name];
+        });
+        return mod.exports;
+    };
+    deps.hydrooj = { ForbiddenError, ValidationError, db: {
+        collection(name) { assert.equal(name, 'oi33_problem_challenge'); return coll; },
+    } };
+    deps['./log'] = { addLog: async item => logs.push(item) };
+    deps['./challenge-policy'] = deps['../model/challenge-policy'] = compile('model/challenge-policy.ts');
+    const model = deps['../model/problem-challenge'] = compile('model/problem-challenge.ts');
+    deps['../model/account-password'] = { isAccountAdmin: u => !!u.privAll || u.realname_flag >= 2 };
+    deps['./enrollment'] = { requireAccountMutationOrigin(h) { if (!h.sameOrigin) throw new ForbiddenError(); } };
+    compile('handler/timed-challenge.ts').apply({ on(name, fn) { hooks[name] = fn; } });
+    const problem = { _id: 'id1', domainId: 'system', docId: 2, pid: 'P1001' };
+    const admin = { _id: 3, realname_flag: 2 };
+    function handler(body = {}, user = admin, pdoc = problem) {
+        return { pdoc, user, domain: { _id: pdoc.domainId }, request: { body }, sameOrigin: true,
+            args: { domainId: pdoc.domainId, ...body }, UiContext: {},
+            response: { template: 'problem_edit.html', body: {}, addHeader() {} } };
     }
-    config = 'system/2 12\r\n\n school/2 16 \n system/34 1\n system/35 180';
-    validate(config);
-    assert.deepEqual(get('system', 2), { oi33ChallengeMinutes: 12 });
-    assert.deepEqual(get('school', 2), { oi33ChallengeMinutes: 16 });
-    assert.deepEqual(get('system', 5), { oi33ChallengeMinutes: 8 });
-    assert.deepEqual(get('system', 2, { tdoc: { rule: 'homework' } }), { oi33ChallengeMinutes: 12 });
-    assert.deepEqual(get('system', 2, { response: { template: 'problem_detail.html', status: 403 } }), {});
-    config = 'malformed';
-    assert.deepEqual(get('system', 2), { oi33ChallengeMinutes: 8 });
-    config = 'system/2 10';
-    assert.deepEqual(get('system', 2), { oi33ChallengeMinutes: 10 });
-    config = '';
-    validate(config);
-    assert.deepEqual(get('system', 2), { oi33ChallengeMinutes: 8 });
+    const before = hooks['handler/before/ProblemEdit#post'];
+    const finish = async h => {
+        h.response.redirect = '/p/' + h.pdoc.pid;
+        await hooks['handler/after/ProblemEdit#post'](h);
+    };
+    const form = (value, old = '8') => ({ oi33ChallengeMinutes: value, oi33OriginalChallengeMinutes: old });
+    return { admin, handler, hooks, before, finish, model, problem, rows, logs, form, ForbiddenError, ValidationError };
+}
+
+test('only site admins see and can change the duration through normal problem editing', async () => {
+    const { handler, hooks, before, finish, rows, form, ForbiddenError, ValidationError } = settingsHarness();
+    const get = hooks['handler/after/ProblemEdit#get'];
+    for (const user of [{ _id: 4, role: 'root' }, { _id: 5, role: 'coach' }, { _id: 6, realname_flag: 1 }]) {
+        const edit = handler({}, user);
+        await get(edit);
+        assert.equal(edit.response.body.oi33ChallengeForm, undefined);
+        await assert.rejects(before(handler(form('15'), user)), ForbiddenError);
+        await before(edit);
+        await finish(edit);
+    }
+    for (const user of [{ _id: 3, privAll: true }, { _id: 9, realname_flag: 2 }, { _id: 10, realname_flag: 3 }]) {
+        const edit = handler({}, user);
+        await get(edit);
+        assert.deepEqual(edit.response.body.oi33ChallengeForm, { minutes: 8, defaultMinutes: 8, maxMinutes: 180 });
+    }
+    for (const value of [0, -1, 1.2, 181, false, null, '2.5', '1e2', '9x', [], ['1'], {}]) {
+        await assert.rejects(before(handler(form(value))), ValidationError);
+    }
+    await assert.rejects(before({ ...handler(form(10)), sameOrigin: false }), ForbiddenError);
+    await assert.rejects(before({ ...handler(form(10)), domain: { _id: 'other' } }), ForbiddenError);
+    const failed = handler(form(12));
+    await before(failed);
+    await hooks['handler/after/ProblemEdit#post'](failed);
+    failed.response.status = 403;
+    await finish(failed);
+    assert.equal(rows.size, 0);
+});
+
+test('per-problem duration survives renames and concurrent edits, then clears to eight minutes', async () => {
+    const { hooks, handler, model, problem, rows, logs, before, finish, form, ValidationError } = settingsHarness();
+    const minutes = model.problemChallengeMinutes;
+    const a = handler(form('12')), b = handler(form('1'));
+    await Promise.all([before(a), before(b)]);
+    await finish(a);
+    await assert.rejects(finish(b), ValidationError);
+    assert.equal(await minutes({ ...problem, pid: 'P9999' }), 12);
+    assert.equal(await minutes({ ...problem, _id: 'replacement' }), 8);
+    assert.equal(await minutes({ ...problem, domainId: 'other' }), 8);
+    const detail = handler();
+    detail.response.template = 'problem_detail.html';
+    detail.args.oi33ChallengeMinutes = 50;
+    await hooks['handler/after/ProblemDetail#get'](detail);
+    assert.deepEqual(detail.UiContext, { oi33ChallengeMinutes: 12 });
+    await assert.rejects(before(handler(form(15))), ValidationError);
+    for (const input of [{}, form('8'), form('12', '12')]) {
+        const unchanged = handler(input);
+        await before(unchanged);
+        await finish(unchanged);
+    }
+    assert.equal(await minutes(problem), 12);
+    assert.equal(logs.length, 1);
+    const change = handler(form('180', '12'));
+    await before(change);
+    await finish(change);
+    assert.equal(await minutes(problem), 180);
+    await assert.rejects(model.saveProblemChallenge(problem, 12, 9, 3), ValidationError);
+    await assert.rejects(model.saveProblemChallenge(problem, 12, 8, 3), ValidationError);
+    const reset = handler(form('', '180'));
+    await before(reset);
+    await finish(reset);
+    assert.equal(await minutes(problem), 8);
+    assert.equal(rows.size, 0);
+    assert.equal(logs.length, 3);
+    await model.saveProblemChallenge(problem, 8, 1, 3);
+    await hooks['problem/delete']('other', problem.docId);
+    assert.equal(await minutes(problem), 1);
+    await hooks['problem/delete']('system', problem.docId);
+    assert.equal(await minutes(problem), 8);
 });
 
 test('problem duration defaults to eight minutes and never comes from the saved attempt', () => {
