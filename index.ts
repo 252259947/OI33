@@ -30,6 +30,7 @@ import { apply as applyEducation } from './handler/education';
 import { apply as applyHomeworkAccess } from './handler/homework-access';
 import { apply as applyRecentLearning } from './handler/recent-learning';
 import { apply as applyEditorSettings } from './handler/editor-settings';
+import { apply as applyTimedChallenge } from './handler/timed-challenge';
 import { apply as applyAccountUsername } from './handler/account-username';
 import { apply as applyStudentPicker } from './handler/student-picker';
 import { apply as applyPersonalFiles } from './handler/personal-files';
@@ -93,6 +94,7 @@ export async function apply(ctx: Context) {
     applyHomeworkAccess(ctx);
     await applyRecentLearning(ctx);
     applyEditorSettings(ctx);
+    applyTimedChallenge(ctx);
     applyAccountUsername(ctx);
     applyStudentPicker(ctx);
     applyPersonalFiles(ctx);

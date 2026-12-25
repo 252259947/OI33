@@ -1,7 +1,8 @@
 import { installChallengeClipboard } from './challenge-clipboard';
 import { editorDraftKey } from './editor-draft-guard';
+import { challengeMinutes } from '../model/challenge-policy';
 import {
-    Attempt, formatTime, MAX_MINUTES, readAttempt, remaining, resolveRecords, trackSubmission, validMinutes,
+    Attempt, formatTime, readAttempt, remaining, resolveRecords, trackSubmission,
 } from './timed-challenge';
 
 type Store = { getState(): any; subscribe(callback: () => void): () => void };
@@ -42,11 +43,19 @@ function stopwatch() {
     return icon;
 }
 
+function durationLabel(minutes: number) {
+    const label = document.createElement('span');
+    label.className = 'oi33-challenge-duration';
+    label.textContent = `${minutes} 分钟`;
+    return label;
+}
+
 // Reuse the native, permission-gated entry point, including its loading state.
 export function installChallengeEntry(link: HTMLAnchorElement, user: any, context: any) {
     const key = challengeKey(user, context);
     const root = document.querySelector<Root>('#scratchpad');
     if (!key || !root || link.dataset.oi33ChallengeEntry) return;
+    const minutes = challengeMinutes(context.oi33ChallengeMinutes);
     link.dataset.oi33ChallengeEntry = '1';
     const item = document.createElement('li');
     item.className = 'menu__item scratchpad--hide nojs--hide oi33-problem-action--challenge';
@@ -56,9 +65,10 @@ export function installChallengeEntry(link: HTMLAnchorElement, user: any, contex
         root.oi33Challenge?.open();
     });
     launch.prepend(stopwatch(), ' ');
+    launch.append(durationLabel(minutes));
     item.append(launch);
     link.closest('li')?.after(item);
-    if (readAttempt(read(key), Date.now())) {
+    if (readAttempt(read(key), Date.now(), minutes)) {
         window.setTimeout(() => {
             if (link.isConnected && !document.body.classList.contains('mode--scratchpad')) link.click();
         });
@@ -70,6 +80,7 @@ export function installTimedChallenge(root: Root, container: HTMLElement, editor
     const sessionKey = challengeKey(user, context) || '';
     const toolbar = root.querySelector('.scratchpad__toolbar');
     if (!sessionKey || !toolbar || root.dataset.oi33DraftGuard !== '1') return;
+    const minutes = challengeMinutes(context.oi33ChallengeMinutes);
     const backupKey = sessionKey + '/backup';
     const scope = {
         uid: user._id, domain: context.pdoc.domainId, pid: context.pdoc.docId,
@@ -136,7 +147,7 @@ export function installTimedChallenge(root: Root, container: HTMLElement, editor
     function idle() {
         control.dataset.state = 'idle';
         control.removeAttribute('aria-label');
-        control.title = '设置本题的挑战时长';
+        control.title = `本题限时 ${minutes} 分钟`;
         label.textContent = '限时挑战';
     }
 
@@ -177,7 +188,8 @@ export function installTimedChallenge(root: Root, container: HTMLElement, editor
     function persist() {
         if (!attempt || !release || storageFailed) return;
         lastCode = store.getState().editor.code;
-        if (!save(sessionKey, JSON.stringify({ ...attempt, code: editor.getValue() }))) {
+        const { start, pending } = attempt;
+        if (!save(sessionKey, JSON.stringify({ start, pending, code: editor.getValue() }))) {
             storageFailed = true;
             save(sessionKey, null);
             notice('本次挑战仅在当前页面有效，请勿刷新或离开。');
@@ -242,29 +254,11 @@ export function installTimedChallenge(root: Root, container: HTMLElement, editor
                 editor.focus();
             }));
         } else {
-            const durations = document.createElement('div');
-            durations.className = 'oi33-challenge-durations';
-            const field = document.createElement('label');
-            const input = document.createElement('input');
-            input.type = 'number';
-            input.min = '1';
-            input.max = String(MAX_MINUTES);
-            input.step = '1';
-            input.placeholder = '自定义';
-            input.setAttribute('aria-label', '挑战时长（分钟）');
-            input.title = '自定义 1 至 ' + MAX_MINUTES + ' 分钟';
-            field.append(input, '分钟');
+            title.append(durationLabel(minutes));
             const error = document.createElement('div');
             error.className = 'oi33-challenge-error';
             error.setAttribute('role', 'alert');
-            let presetMinutes: number | undefined;
             const start = () => {
-                const minutes = presetMinutes ?? input.valueAsNumber;
-                if (!validMinutes(minutes)) {
-                    error.textContent = '请输入 1 至 ' + MAX_MINUTES + ' 之间的整数。';
-                    input.focus();
-                    return;
-                }
                 if (store.getState().ui.isPosting) {
                     error.textContent = '正在发送提交，请稍后再试。';
                     return;
@@ -276,20 +270,7 @@ export function installTimedChallenge(root: Root, container: HTMLElement, editor
                 }
                 begin({ start: Date.now(), minutes, pending: [] }, '');
             };
-            const options = [10, 20, 30, 60];
-            const presets = options.map((n) => button(n + ' 分钟', '', () => select(n)));
-            function select(value?: number) {
-                presetMinutes = value;
-                if (value) input.value = '';
-                presets.forEach((preset, i) => preset.setAttribute('aria-pressed', String(value === options[i])));
-                error.textContent = '';
-            }
-            select(30);
-            input.addEventListener('input', () => select());
-            input.addEventListener('keydown', (event) => { if (event.key === 'Enter') start(); });
-            durations.append(...presets, field);
-            dialog.append(durations);
-            text.textContent = '在倒计时结束前正式提交并通过即为成功。以提交时间为准，自测不计入，正式提交照常计分。';
+            text.textContent = '在限时内正式提交并通过即为成功，以提交时间为准。自测不计入挑战，正式提交照常计分。';
             const hint = document.createElement('p');
             hint.textContent = '从空白开始，仅允许在同一输入框内复制粘贴。超时保留代码，原草稿可在本标签页恢复。';
             dialog.append(text, hint, error);
@@ -333,7 +314,7 @@ export function installTimedChallenge(root: Root, container: HTMLElement, editor
     });
 
     idle();
-    const saved = readAttempt(read(sessionKey), Date.now());
+    const saved = readAttempt(read(sessionKey), Date.now(), minutes);
     if (saved && remaining(saved.attempt, Date.now()) <= 0) {
         // Never overwrite a newer normal draft with an expired tab snapshot.
         attempt = saved.attempt;

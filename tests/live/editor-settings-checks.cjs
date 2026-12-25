@@ -1,14 +1,41 @@
 // Runs only inside hydro-smoke's isolated 8899 / 27019 synthetic fixture.
-// All account writes below are editor appearance preferences for fixture users.
+// Only fixture preferences and the isolated site's challenge setting are changed.
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 
-function editorSnapshot(html) {
+function problemContext(html) {
   // Match only a JS string literal, never execute a script or webpage content.
   const literal = html.match(/window\.UiContext\s*=\s*('(?:\\.|[^'\\])*')\s*;/)?.[1];
   if (!literal) return null;
-  return JSON.parse(vm.runInNewContext(literal, Object.create(null), { timeout: 1000 })).oi33EditorSettings;
+  return JSON.parse(vm.runInNewContext(literal, Object.create(null), { timeout: 1000 }));
 }
+
+exports.checkChallengeSettings = async function ({ check, student, session, login, fixtureData, password }) {
+  const route = '/manage/setting', key = 'oi33.challengeMinutes';
+  const post = (actor, value) => actor(route, { [key]: value });
+  const minutes = async (pid) => {
+    const detail = await student(`/p/${pid}`, null, { html: true });
+    return problemContext(detail.body.raw || '')?.oi33ChallengeMinutes;
+  };
+  const { pid, otherPid } = fixtureData;
+  const line = `system/${pid} 12`;
+  check('students cannot change a problem duration through system settings',
+    (await post(student, line)).status === 403 && await minutes(pid) === 8);
+  const admin = session();
+  await login(admin, 'qa_admin');
+  await admin(route, null, { html: true });
+  await admin('/user/sudo', { password });
+  const form = await admin(route, null, { html: true });
+  check('the protected system settings form exposes the problem overrides to administrators',
+    form.status === 200 && form.body.raw?.includes(`name="${key}"`));
+  check('a site override applies to both problem aliases and leaves other problems at eight minutes',
+    (await post(admin, line)).status < 400 && await minutes(pid) === 12
+      && await minutes('QA1') === 12 && await minutes(otherPid) === 8);
+  check('a duplicate override is refused before settings are written',
+    (await post(admin, line + '\n' + line)).status === 403 && await minutes(pid) === 12);
+  check('clearing the overrides restores the eight minute limit',
+    (await post(admin, '')).status < 400 && await minutes(pid) === 8);
+};
 
 exports.checkEditorSettings = async function ({ db, check, actors, fixtureData, session, login }) {
   const { student, outsider } = actors;
@@ -78,6 +105,7 @@ exports.checkEditorSettings = async function ({ db, check, actors, fixtureData, 
     ['missing expected account', student, { fontSize: 30 }],
     ['numeric string account', student, { expectedUid: '4', fontSize: 30 }],
     ['unknown appearance field', student, { expectedUid: 4, fontSize: 23, code: 'never store source code' }],
+    ['student-specified challenge duration', student, { expectedUid: 4, challengeMinutes: 60 }],
     ['invalid small size', student, { expectedUid: 4, fontSize: 9 }],
     ['invalid large size', student, { expectedUid: 4, fontSize: 41 }],
     ['invalid fractional size', student, { expectedUid: 4, fontSize: 23.5 }],
@@ -107,8 +135,11 @@ exports.checkEditorSettings = async function ({ db, check, actors, fixtureData, 
   check('concurrent font and indentation updates retain both values and the existing theme',
     concurrent.every(item => item.status === 200) && equals(result.body.settings, { fontSize: 27, tabSize: 8, theme: 'vs-dark' }));
   for (const pid of [fixtureData.pid, fixtureData.otherPid]) {
-    const detail = await student(`/p/${pid}`, null, { html: true });
-    const embedded = editorSnapshot(detail.body.raw || '');
+    const detail = await student(`/p/${pid}?minutes=30&oi33ChallengeMinutes=180`, null, { html: true });
+    const context = problemContext(detail.body.raw || '');
+    const embedded = context?.oi33EditorSettings;
+    check(`problem ${pid} defaults to exactly eight minutes regardless of query parameters`,
+      context?.oi33ChallengeMinutes === 8 && embedded?.settings && !('challengeMinutes' in embedded.settings));
     check(`native problem ${pid} HTML embeds only the logged-in account settings`, detail.status === 200
       && embedded?.uid === 4 && equals(embedded?.settings, { fontSize: 27, tabSize: 8, theme: 'vs-dark' })
       && /no-store/.test(detail.cache), `status=${detail.status}; embedded=${JSON.stringify(embedded)}`);

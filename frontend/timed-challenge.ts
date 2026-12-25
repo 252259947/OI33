@@ -1,13 +1,12 @@
 import { isPendingRecord } from './record-result-recovery';
+import { challengeMinutes } from '../model/challenge-policy';
 
 type Submission = { type: string; rid?: string };
 type Pending = { rid: string; elapsed: number };
 export type Attempt = { start: number; minutes: number; pending: Pending[]; posting?: number };
 export type RecordScope = { uid: number; domain: string; pid: number; contest?: string };
 
-export const MAX_MINUTES = 180;
 const validRid = (rid: unknown): rid is string => typeof rid === 'string' && /^[a-f\d]{24}$/i.test(rid);
-export const validMinutes = (minutes: number) => Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_MINUTES;
 export const remaining = (attempt: Attempt, now: number) => attempt.start + attempt.minutes * 60000 - now;
 
 export function formatTime(ms: number) {
@@ -17,16 +16,20 @@ export function formatTime(ms: number) {
     return parts.map((n) => String(n).padStart(2, '0')).join(':');
 }
 
-export function readAttempt(raw: string | null, now: number): { attempt: Attempt; code: string } | null {
+export function readAttempt(raw: string | null, now: number, configuredMinutes: unknown): { attempt: Attempt; code: string } | null {
     if (!raw) return null;
     try {
-        const { start, minutes, pending, code } = JSON.parse(raw);
-        if (!Number.isSafeInteger(start) || start <= 0 || start > now || !validMinutes(minutes)
+        // Ignore the duration in old snapshots. Reloads use the site's limit
+        // from the original start, without granting another full countdown.
+        const { start, pending, code } = JSON.parse(raw);
+        const minutes = challengeMinutes(configuredMinutes);
+        if (!Number.isSafeInteger(start) || start <= 0 || start > now
             || typeof code !== 'string' || !Array.isArray(pending)
-            || pending.some((p) => !validRid(p?.rid) || !Number.isInteger(p.elapsed)
-                || p.elapsed < 0 || p.elapsed >= minutes * 60000)) return null;
+            || pending.some((p) => !validRid(p?.rid) || !Number.isSafeInteger(p.elapsed)
+                || p.elapsed < 0 || p.elapsed > now - start)) return null;
         // A POST without a returned id cannot be matched safely after reload.
-        return { attempt: { start, minutes, pending }, code };
+        const inTime = pending.filter((p: Pending) => p.elapsed < minutes * 60000);
+        return { attempt: { start, minutes, pending: inTime }, code };
     } catch { return null; }
 }
 
