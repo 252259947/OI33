@@ -8,11 +8,11 @@ const mod = { exports: {} };
 new Function('module', 'exports', compiled)(mod, mod.exports);
 const { createRecordResultRecovery, isPendingRecord } = mod.exports;
 const rid = '6a0000000000000000000001', formal = '6a0000000000000000000002';
-function fixture(load) {
+function fixture(load, additionalRecords) {
     let time = 0, serial = 0, active = true;
     const timers = new Map(), applied = [], stalled = [];
     const state = { pretest: { rid }, records: { rows: [], items: {} } };
-    const recovery = createRecordResultRecovery({ getState: () => state, load, isActive: () => active,
+    const recovery = createRecordResultRecovery({ getState: () => state, load, additionalRecords, isActive: () => active,
         apply: record => { applied.push(record); state.records.items[record._id] = record; },
         onStalled: value => stalled.push(value), now: () => time,
         setTimer: (callback, delay) => { const id = ++serial; timers.set(id, { callback, due: time + delay }); return id; },
@@ -41,6 +41,16 @@ test('missed websocket final is recovered for the active pretest and formal subm
     assert.equal(f.stalled.length, 0);
     for (const status of [0, 20, 21, 22]) assert.equal(isPendingRecord({ status }), true);
     for (const status of [1, 2, 7, 8, 9, 30]) assert.equal(isPendingRecord({ status }), false);
+});
+
+test('a pending challenge record is recoverable after reloading an empty submissions panel', async () => {
+    const f = fixture(async id => ({ _id: id, status: 1 }), () => [formal]);
+    f.state.pretest.rid = null;
+    f.recovery.update();
+    await f.tick();
+    assert.deepEqual(f.applied, [{ _id: formal, status: 1 }]);
+    assert.equal(f.timers.size, 0);
+    f.recovery.dispose();
 });
 
 test('late HTTP cannot overwrite a websocket final or update a disposed page', async () => {

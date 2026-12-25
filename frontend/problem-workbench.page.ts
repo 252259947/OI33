@@ -8,7 +8,9 @@ import { installSampleActions } from './sample-actions';
 import { createEditorSettingsSync } from './editor-account-settings';
 import { installEditorDraftGuard } from './editor-draft-guard';
 import { createRecordResultRecovery } from './record-result-recovery';
+import { installChallengeEntry, installTimedChallenge } from './problem-challenge';
 import './problem-workbench.css';
+import './problem-challenge.css';
 
 const problemPages = ['problem_detail', 'contest_detail_problem', 'homework_detail_problem'];
 const STATUS_CODES: Record<number, string> = {
@@ -146,6 +148,7 @@ type ScratchpadRoot = HTMLElement & {
     oi33Unsubscribe?: () => void;
     oi33ModeObserver?: MutationObserver;
     oi33Pretest?: ReturnType<typeof installPretestFeedback>;
+    oi33Challenge?: { open: () => void; pending: () => string[] };
 };
 
 type RecordsPanel = HTMLElement & {
@@ -292,7 +295,7 @@ function loadScratchpadRecords(store: ScratchpadStore) {
     });
 }
 
-let activeResultRecovery: { root: HTMLElement; dispose: () => void } | undefined;
+let activeResultRecovery: { root: HTMLElement; dispose: () => void; update: () => void } | undefined;
 function installRecordResultRecovery(root: ScratchpadRoot, store: ScratchpadStore) {
     if (activeResultRecovery?.root === root) return;
     activeResultRecovery?.dispose();
@@ -309,6 +312,7 @@ function installRecordResultRecovery(root: ScratchpadRoot, store: ScratchpadStor
     root.querySelector('.scratchpad__toolbar')?.after(notice);
     const recovery = createRecordResultRecovery({
         getState: () => store.getState(),
+        additionalRecords: () => root.oi33Challenge?.pending() || [],
         isActive: () => root.isConnected && document.body.classList.contains('mode--scratchpad')
             && document.visibilityState !== 'hidden',
         load: async (rid) => {
@@ -338,7 +342,7 @@ function installRecordResultRecovery(root: ScratchpadRoot, store: ScratchpadStor
         window.removeEventListener('pagehide', dispose);
     };
     window.addEventListener('pagehide', dispose, { once: true });
-    activeResultRecovery = { root, dispose };
+    activeResultRecovery = { root, dispose, update: recovery.update };
     recovery.update();
 }
 
@@ -500,12 +504,21 @@ async function configureScratchpadEditor(root: HTMLElement, store: ScratchpadSto
     };
     restoreTabSize();
     const modelChanged = editor.onDidChangeModel(restoreTabSize);
-    editor.onDidDispose(() => modelChanged.dispose());
+    editor.onDidDispose(() => {
+        modelChanged.dispose();
+        // A resumed challenge may open before Hydro measures the sidebar.
+        // Recalculate it once the native exit animation has exposed the page.
+        if (root.isConnected && !document.body.classList.contains('mode--scratchpad')) {
+            $(document.body).trigger('sticky_kit:recalc');
+        }
+    });
     installEditorWheelZoom(editor, container, monaco.editor.EditorOption.fontSize, (size) => {
         commitEditorSetting(store, customOptions, 'fontSize', size);
         const select = root.querySelector<HTMLSelectElement>('[data-oi33-editor-font-size]');
         if (select) select.value = String(size);
     });
+    installTimedChallenge(root, container, editor, store, (window as any).UserContext, (window as any).UiContext,
+        () => activeResultRecovery?.update());
 }
 
 async function applyEditorTheme(store: ScratchpadStore, theme: string, sync = true, current = () => true) {
@@ -808,6 +821,7 @@ function enhanceActionMenu(root: HTMLElement) {
         if (scratchpad) {
             scratchpad.classList.add('oi33-problem-action__link');
             markClosestItem(scratchpad, 'oi33-problem-action--primary');
+            installChallengeEntry(scratchpad, (window as any).UserContext, (window as any).UiContext);
         }
         if (directAction) {
             directAction.classList.add('oi33-problem-action__link');

@@ -1,5 +1,6 @@
 type RecoveryOptions = {
     getState: () => any;
+    additionalRecords?: () => string[];
     load: (rid: string) => Promise<any>;
     apply: (record: any) => void;
     isActive?: () => boolean;
@@ -31,7 +32,7 @@ export function createRecordResultRecovery(options: RecoveryOptions) {
     };
     const scan = () => {
         const state = options.getState();
-        const ids = [state.pretest?.rid, ...(state.records?.rows || [])];
+        const ids = [state.pretest?.rid, ...(options.additionalRecords?.() || []), ...(state.records?.rows || [])];
         for (const rid of ids.slice(0, 11)) {
             if (typeof rid !== 'string' || !/^[a-f\d]{24}$/i.test(rid)) continue;
             if (!isPendingRecord(state.records?.items?.[rid])) {

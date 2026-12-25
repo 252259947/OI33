@@ -31,6 +31,14 @@ export function createEditorDraftReducer(nativeReducer: NativeReducer, key: stri
         persistCache(field === 'code' ? key : `${key}#lang`, value, field);
     return {
         reducer(state: any, action: any) {
+            // The toolbar already owns the request. Expose only its lifecycle
+            // and record id so a timed attempt can identify its own submissions.
+            if (action.type === 'SCRATCHPAD_POST_SUBMIT_PENDING' || action.type === 'SCRATCHPAD_POST_SUBMIT_FULFILLED'
+                || action.type === 'SCRATCHPAD_POST_SUBMIT_REJECTED') {
+                const next = nativeReducer(state, action);
+                const oi33Submission = { type: action.type, rid: action.payload?.rid };
+                return { ...next, state: { ...next.state, oi33Submission } };
+            }
             const field = action.type === 'SCRATCHPAD_EDITOR_UPDATE_CODE' ? 'code'
                 : action.type === 'SCRATCHPAD_EDITOR_SET_LANG' ? 'lang' : null;
             if (!field && !['SCRATCHPAD_UI_SET_VISIBILITY', 'SCRATCHPAD_UI_TOGGLE_VISIBILITY',

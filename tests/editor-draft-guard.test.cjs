@@ -81,7 +81,8 @@ test('actual native UI reducer keeps panels, preferences and posting gates usabl
         nativeModule, nativeModule.exports, name => name === 'vj/utils' ? { i18n: text => text }
             : { success: text => notices.push(text), error: text => notices.push(text) },
         { pdoc: { config: { type: 'default' } }, canViewRecord: true }, storage);
-    const native = combineReducers({ ui: nativeModule.exports.default, editor: (state = { code: 'code', lang: 'cpp' }) => state });
+    const native = combineReducers({ ui: nativeModule.exports.default, editor: (state = { code: 'code', lang: 'cpp' }) => state,
+        state: (state = {}) => state });
     const store = createStore(native), guard = createEditorDraftReducer(native, '42/system/88', storage);
     store.replaceReducer(guard.reducer); blocked = true;
     store.dispatch({ type: 'SCRATCHPAD_UI_SET_VISIBILITY', payload: { uiElement: 'pretest', visibility: true } });
@@ -140,7 +141,7 @@ test('production resolver bundles installed reducers before federation and rejec
         plugins: [createEditorDraftBuildPlugin(), federation] }), /Unexpected native draft reducer importer/);
 });
 
-if (process.env.OI33_LAYOUT_TEST === '1') test('real Monaco, native React Redux editor/toolbar and native reducers submit newest code when storage fails', async () => {
+async function withNativeEditor(check) {
     const { chromium } = require('playwright');
     const publicRoot = path.join(uiRoot, 'public');
     const main = fs.readFileSync(path.join(publicRoot, 'hydro-4.58.4.js'), 'utf8');
@@ -160,6 +161,7 @@ if (process.env.OI33_LAYOUT_TEST === '1') test('real Monaco, native React Redux 
         import Toolbar from ${JSON.stringify(path.join(uiRoot, 'components/scratchpad/ScratchpadToolbarContainer.jsx'))};
         import Editor from ${JSON.stringify(path.join(uiRoot, 'components/scratchpad/ScratchpadEditorContainer.tsx'))};
         import { installEditorDraftGuard } from ${JSON.stringify(path.join(root, 'frontend/editor-draft-guard.ts'))};
+        import { installTimedChallenge } from ${JSON.stringify(path.join(root, 'frontend/problem-challenge.ts'))};
         window.setupNativeFixture = async () => {
             const {React, createRoot, Provider, store} = await window.NativeHydro.loadReactRedux(nativeReducer);
             window.store = store;
@@ -168,6 +170,9 @@ if (process.env.OI33_LAYOUT_TEST === '1') test('real Monaco, native React Redux 
             window.reactRoot.render(React.createElement(Provider, {store}, React.createElement('div', {className:'native-editor-pane'},
                 React.createElement(Toolbar), React.createElement('div', {style:{height:'400px'}}, React.createElement(Editor)))));
             window.installGuard = () => installEditorDraftGuard(document.querySelector('#scratchpad'),store,UserContext,UiContext);
+            window.installChallenge = () => installTimedChallenge(document.querySelector('#scratchpad'),
+                document.querySelector('.ScratchpadMonacoEditor'), window.fixtureCtx.scratchpad.editor, store,
+                UserContext, { ...UiContext, canViewRecord: true }, () => {});
         };`;
     const bundle = (await build({ stdin: { contents: source, resolveDir: root }, bundle: true, write: false,
         format: 'iife', plugins: [createEditorDraftBuildPlugin(), stubs] })).outputFiles[0].text;
@@ -211,6 +216,7 @@ if (process.env.OI33_LAYOUT_TEST === '1') test('real Monaco, native React Redux 
         assert.deepEqual(errors, [], 'Native fixture bundle must initialize');
         await page.addStyleTag({ content: fs.readFileSync(path.join(publicRoot, 'theme-4.58.4.css'), 'utf8')
             + fs.readFileSync(path.join(root, 'frontend/problem-workbench.css'), 'utf8')
+            + fs.readFileSync(path.join(root, 'frontend/problem-challenge.css'), 'utf8')
             + '#scratchpad{position:relative!important;inset:auto!important;width:1000px;height:600px;margin:30px auto}' });
         await page.evaluate(() => window.setupNativeFixture());
         await page.waitForFunction(() => !!window.fixtureCtx.scratchpad.editor);
@@ -223,6 +229,15 @@ if (process.env.OI33_LAYOUT_TEST === '1') test('real Monaco, native React Redux 
             try { await window.installGuard(); } finally { Object.defineProperty(window, 'localStorage', descriptor); }
         });
         assert.equal(await page.getAttribute('#scratchpad', 'data-oi33-draft-guard'), '1');
+        await check(page);
+        assert.deepEqual(errors, []);
+    } finally {
+        await browser.close();
+    }
+}
+
+if (process.env.OI33_LAYOUT_TEST === '1') test('real Monaco, native React Redux editor/toolbar and native reducers submit newest code when storage fails',
+    () => withNativeEditor(async (page) => {
         await page.evaluate(() => {
             window.originalSetItem = Storage.prototype.setItem;
             Storage.prototype.setItem = function(key, value) {
@@ -255,8 +270,66 @@ if (process.env.OI33_LAYOUT_TEST === '1') test('real Monaco, native React Redux 
         await page.waitForFunction(() => document.querySelector('.oi33-editor-draft-warning').hidden);
         assert.deepEqual(await page.evaluate(() => ({ code: localStorage.getItem('42/system/88@contest-A'),
             lang: localStorage.getItem('42/system/88@contest-A#lang') })), { code: 'int main() { return 42; }', lang: 'cc.cc17' });
-        assert.deepEqual(errors, []);
-    } finally {
-        await browser.close();
-    }
-});
+    }));
+
+if (process.env.OI33_LAYOUT_TEST === '1') test('timed challenge isolates Monaco transfers, keeps the draft and restores normal editing at expiry',
+    () => withNativeEditor(async (page) => {
+        const original = await page.evaluate(() => {
+            window.installChallenge();
+            window.triggerBefore = editor.trigger;
+            return editor.getValue();
+        });
+        const start = async () => {
+            await page.locator('.oi33-challenge-control').click();
+            await page.locator('.oi33-challenge-confirm').click();
+            await page.keyboard.press('Control+z');
+            assert.equal(await page.evaluate(() => editor.getValue()), '', 'Blank editor has no pre-challenge undo history');
+        };
+        await start();
+        await page.keyboard.press('Control+v');
+        await page.keyboard.press('Shift+Insert');
+        const transfer = await page.evaluate(() => {
+            const dt = new DataTransfer();
+            dt.setData('text/plain', 'external text');
+            const options = { bubbles: true, cancelable: true };
+            const events = [new ClipboardEvent('paste', { ...options, clipboardData: dt }),
+                new InputEvent('beforeinput', { ...options, inputType: 'insertFromPaste', data: 'external text' }),
+                new InputEvent('beforeinput', { ...options, inputType: 'insertFromDrop', data: 'external text' }),
+                new DragEvent('dragover', { ...options, dataTransfer: dt }),
+                new DragEvent('drop', { ...options, dataTransfer: dt })];
+            editor.trigger('keyboard', 'paste', { text: 'external text' });
+            return events.map(event => document.activeElement.dispatchEvent(event));
+        });
+        assert.deepEqual(transfer, [false, false, false, false, false]);
+        assert.equal(await page.evaluate(() => editor.getValue()), '');
+        await page.keyboard.type('abc');
+        for (const key of ['Control+a', 'Control+c', 'End', 'Control+v']) await page.keyboard.press(key);
+        assert.equal(await page.evaluate(() => editor.getValue()), 'abcabc');
+        await page.keyboard.press('Control+z');
+        assert.equal(await page.evaluate(() => editor.getValue()), 'abc');
+        for (const key of ['Control+a', 'Control+x', 'Control+v']) await page.keyboard.press(key);
+        assert.equal(await page.evaluate(() => editor.getValue()), 'abc');
+        await page.keyboard.press('Alt+q');
+        await page.getByRole('button', { name: '继续挑战' }).click();
+        await page.evaluate(() => {
+            const now = Date.now;
+            Date.now = () => now() + 30 * 60000;
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+        assert.match(await page.locator('.oi33-challenge-banner').innerText(), /挑战未通过/);
+        assert.deepEqual(await page.evaluate(() => [editor.getValue(), store.getState().editor.code,
+            editor.trigger === window.triggerBefore, posts.length]), ['abc', 'abc', true, 0]);
+        await page.evaluate(() => editor.trigger('keyboard', 'paste', { text: 'normal' }));
+        const normal = await page.evaluate(() => editor.getValue());
+        assert.ok(normal.includes('normal'));
+        await page.locator('.oi33-challenge-banner .oi33-challenge-restore').click();
+        assert.equal(await page.evaluate(() => editor.getValue()), original);
+        await page.keyboard.press('Control+z');
+        assert.equal(await page.evaluate(() => editor.getValue()), normal);
+        await start();
+        await page.keyboard.press('Control+v');
+        assert.equal(await page.evaluate(() => editor.getValue()), '', 'Another attempt cannot read the previous private clipboard');
+        await page.locator('.oi33-challenge-control').click();
+        await page.getByRole('button', { name: '结束挑战', exact: true }).click();
+        assert.equal(await page.evaluate(() => editor.trigger === window.triggerBefore), true);
+    }));

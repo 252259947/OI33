@@ -1,0 +1,191 @@
+.oi33-problem-actions .oi33-problem-action--challenge > button.menu__link {
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 12px 16px;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--oi33-brand-strong, #4546c7);
+  cursor: pointer;
+}
+
+#scratchpad .oi33-challenge-banner ~ .ScratchpadMonacoEditor { min-height: 0; }
+
+#scratchpad .oi33-challenge-control {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  order: 5;
+  gap: 6px;
+  padding: 0 10px;
+  height: 34px;
+  border: 1px solid var(--oi33-line, #e3e8f2);
+  border-radius: 9px;
+  background: var(--oi33-surface, #fff);
+  color: var(--oi33-brand-strong, #4546c7);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#scratchpad .oi33-challenge-control:hover,
+#scratchpad .oi33-challenge-control[data-state="active"] {
+  border-color: var(--oi33-brand, #5b5ce2);
+  background: var(--oi33-brand-soft, #eeefff);
+}
+
+#scratchpad .oi33-challenge-control:not([data-state="idle"])::after {
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 2px;
+  content: '';
+}
+
+#scratchpad .oi33-challenge-control[data-state="urgent"] {
+  border-color: #dc5a48;
+  background: #fff2ed;
+  color: #ad3828;
+}
+
+.oi33-challenge-dialog {
+  box-sizing: border-box;
+  width: min(464px, 95vw);
+  padding: 24px;
+  margin: auto;
+  border: 1px solid var(--oi33-line, #e3e8f2);
+  border-radius: 18px;
+  color: var(--oi33-text, #182033);
+  background: var(--oi33-surface, #fff);
+  box-shadow: 0 24px 90px rgba(18, 27, 58, .2);
+}
+
+.oi33-challenge-dialog::backdrop { background: rgba(12, 20, 42, .44); }
+
+.oi33-challenge-dialog h2 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0 0 18px;
+  font-size: 20px;
+  font-weight: 750;
+}
+
+.oi33-challenge-dialog h2 .icon {
+  color: var(--oi33-brand-strong, #4546c7);
+  font-size: 22px;
+}
+
+.oi33-challenge-dialog p {
+  margin: 7px 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--oi33-text-2, #526078);
+}
+
+.oi33-challenge-durations,
+.oi33-challenge-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oi33-challenge-durations { margin: 0 0 15px; }
+.oi33-challenge-actions { justify-content: flex-end; margin-top: 20px; }
+.oi33-challenge-dialog button,
+.oi33-challenge-durations label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 38px;
+  margin: 0;
+  padding: 0 15px;
+  border: 1px solid var(--oi33-line, #e3e8f2);
+  border-radius: 9px;
+  background: var(--oi33-surface-2, #f8faff);
+  color: var(--oi33-text-2, #526078);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.oi33-challenge-durations button,
+.oi33-challenge-durations label { flex: 1; padding: 0 8px; }
+.oi33-challenge-durations label { flex: none; cursor: text; }
+.oi33-challenge-durations input[type="number"] {
+  box-sizing: border-box;
+  width: 60px;
+  height: 32px;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  text-align: center;
+  background: transparent;
+  color: var(--oi33-text, #182033);
+  border: 0;
+  box-shadow: none;
+}
+
+.oi33-challenge-durations input::placeholder { color: var(--oi33-text-2, #526078); opacity: 1; }
+
+.oi33-challenge-dialog button:hover,
+.oi33-challenge-durations label:focus-within,
+.oi33-challenge-dialog button[aria-pressed="true"] {
+  background: var(--oi33-brand-soft, #eeefff);
+  border-color: var(--oi33-brand, #5b5ce2);
+  color: var(--oi33-brand-strong, #4546c7);
+}
+
+.oi33-challenge-dialog .oi33-challenge-confirm {
+  background: var(--oi33-brand, #5b5ce2);
+  border-color: transparent;
+  color: #fff;
+}
+
+.oi33-challenge-dialog .oi33-challenge-confirm:hover {
+  background: var(--oi33-brand-strong, #4546c7);
+  color: #fff;
+}
+
+.oi33-challenge-dialog .oi33-challenge-restore { margin-right: auto; }
+.oi33-challenge-error { font-size: 13px; color: #be4039; }
+
+.oi33-challenge-banner:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 6px 12px;
+  color: var(--oi33-brand-strong, #4546c7);
+  background: var(--oi33-brand-soft, #eeefff);
+  line-height: 1.5;
+  font-size: 13px;
+}
+
+.oi33-challenge-banner span { flex: 1; }
+.oi33-challenge-banner button {
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  padding: 3px;
+}
+.oi33-challenge-banner .oi33-challenge-restore { font-weight: 650; text-decoration: underline; }
+.oi33-challenge-dismiss { font-size: 18px; line-height: 1; }
+.oi33-challenge-banner[data-kind="success"] { background: #e4f8ee; color: #107349; }
+.oi33-challenge-banner[data-kind="timeout"] { background: #fff4df; color: #915218; }
+
+:is(.theme--dark, [data-mantine-color-scheme="dark"]) #scratchpad .oi33-challenge-control[data-state="urgent"],
+:is(.theme--dark, [data-mantine-color-scheme="dark"]) .oi33-challenge-banner[data-kind="timeout"] {
+  background: #422b27;
+  color: #ffb89b;
+}
+:is(.theme--dark, [data-mantine-color-scheme="dark"]) .oi33-challenge-banner[data-kind="success"] {
+  background: #14392e;
+  color: #8fefbe;
+}
+:is(.theme--dark, [data-mantine-color-scheme="dark"]) .oi33-challenge-error { color: #ffaca5; }
