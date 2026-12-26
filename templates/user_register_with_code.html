@@ -15,8 +15,8 @@
       <p class="oi33-auth__lead">请设置便于记忆的用户名和密码，之后可使用用户名或注册邮箱登录。</p>
       <form method="POST">
         <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
-        <label class="oi33-field">{{ _('Email') }}<input type="email" value="{{ mail }}" disabled></label>
-        <label class="oi33-field">{{ _('Username') }}<input name="uname" value="{{ username or '' }}" type="text" autocomplete="username" autofocus required></label>
+        {% if mail %}<p class="oi33-field">{{ _('Email') }}<bdi class="oi33-auth__email">{{ mail }}</bdi></p>{% endif %}
+        <label class="oi33-field">{{ _('Username') }}<input name="uname" value="{{ username or '' }}" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required></label>
         <label class="oi33-field">{{ _('Password') }}<input name="password" type="password" autocomplete="new-password" required></label>
         <label class="oi33-field">{{ _('Repeat Password') }}<input name="verifyPassword" type="password" autocomplete="new-password" required></label>
         <input type="submit" value="{{ _('user_register') }}" class="oi33-auth__submit">

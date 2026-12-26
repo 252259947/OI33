@@ -6,6 +6,8 @@ const esbuild = require('esbuild');
 const nunjucks = require('nunjucks');
 
 const root = path.resolve(__dirname, '..');
+const enrollmentUrls = { oi33_enrollment: '/realname', oi33_enrollment_review: '/realname/review' };
+const routeUrl = (name) => enrollmentUrls[name] || `/${name}`;
 function loadTs(relative, dependencies = {}) {
     const code = esbuild.transformSync(fs.readFileSync(path.join(root, relative), 'utf8'), {
         loader: 'ts', format: 'cjs', target: 'node18', tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
@@ -186,7 +188,7 @@ function harness() {
         }
         return { constructor: { name: `${name}Handler` }, user: { _id: uid, hasPriv(priv) { return this.privAll === true && priv === 4; } }, domain: { _id: 'system' },
             args: { domainId: 'system', ...args }, request: { method, headers: { origin: 'https://oj.fixture.invalid', referer: 'https://oj.fixture.invalid/' } }, session, response: { body: {}, addHeader: (k, v) => { headers[k] = v; } },
-            headers, context: { request: { protocol: 'https', host: 'oj.fixture.invalid' }, HydroContext: { user: { _id: uid }, domain: { _id: 'system' } } }, url: (name) => `/${name}`,
+            headers, context: { request: { protocol: 'https', host: 'oj.fixture.invalid' }, HydroContext: { user: { _id: uid }, domain: { _id: 'system' } } }, url: routeUrl,
             limitRate: async () => {},
             close(code) { this.closed = code; } };
     }
@@ -256,13 +258,14 @@ async function applicant(h, extra = {}) {
 
 function submitRequest(h, req, revision = 0, realName = '张三') {
     return h.api.Oi33EnrollmentHandler.prototype.post.call(req, 'system', realName,
-        'Private School', 'Private Student ID', '仅申请班型', revision);
+        'Private School', '仅申请班型', revision);
 }
 
 test('automatic name approval reuses verified identity and preserves permissions, private data and class requests', async () => {
     const h = harness();
     const snapshot = await h.model.submitEnrollment(10, 'system', { realName: '张三', school: 'Private School',
         studentId: 'Private Student ID', requestedGroups: ['仅申请班型'] }, 0);
+    assert.equal(Object.hasOwn(snapshot, 'studentId'), false, 'A stale form cannot send a student ID into a new application');
     assert.equal(await h.model.completeEnrollmentNameReview(snapshot, { decision: 'pass', reason: 'pass', model: 'deepseek-chat' }), true);
     const doc = await h.model.getEnrollment(10);
     assert.equal(doc.status, 'approved');
@@ -374,12 +377,12 @@ test('self-submission sends only uid and normalized name to AI, then immediately
     assert.deepEqual(h.reviewControl.calls, [[10, '张三']]);
     assert.deepEqual(limits.find((args) => args[0] === 'enrollment_submit'), ['enrollment_submit', 60, 3, '{{user}}'],
         'students behind a shared school IP must not throttle each other');
-    assert.equal(req.response.redirect, '/oi33_enrollment');
+    assert.equal(req.response.redirect, '/realname');
     const doc = await h.model.getEnrollment(10);
     assert.equal(doc.status, 'approved');
     assert.equal(policy.decideEnrollmentAccess(doc, request()).allowed, true);
     assert.equal(doc.school, 'Private School');
-    assert.equal(doc.studentId, 'Private Student ID');
+    assert.equal(Object.hasOwn(doc, 'studentId'), false);
     assert.deepEqual(doc.requestedGroups, ['仅申请班型']);
     assert.equal((await h.collection('core_user').findOne({ _id: 10 })).role, 'default');
 });
@@ -502,7 +505,8 @@ test('existing administrators, legacy identities, approved batch and temporary a
 
 test('approval immediately verifies profile and fortune reads without disclosing private identity fields', async () => {
     const h = harness();
-    await h.model.submitEnrollment(10, 'system', { realName: 'Private name', school: 'Private school', studentId: 'S-private' }, 0);
+    await h.model.submitEnrollment(10, 'system', { realName: 'Private name', school: 'Private school' }, 0);
+    await h.collection('oi33_enrollment').updateOne({ _id: 10 }, { $set: { studentId: 'S-private' } });
     const pending = (await h.userModel.getUserDataByUids([10]))[10];
     const profile = { _id: 10, uname: 'public-nickname', avatar: 'public-avatar' };
     h.userModel.mergeOi33Fields(profile, pending);
@@ -713,12 +717,36 @@ test('application validates names and cannot request a management role or self-a
     assert.ok(h.logs.every((entry) => !JSON.stringify(entry).includes('学生甲')));
 });
 
+test('resubmissions preserve legacy roster IDs privately and the student view excludes internal review data', async () => {
+    const h = harness();
+    await h.model.submitEnrollment(10, 'system', { realName: '学生甲' }, 0);
+    await h.collection('oi33_enrollment').updateOne({ _id: 10 }, { $set: { studentId: 'S-private' } });
+    const updated = await h.model.submitEnrollment(10, 'system', { realName: '学生乙', studentId: 'S-replacement' }, 1);
+    assert.equal(updated.studentId, 'S-private');
+    await h.model.completeEnrollmentNameReview(updated, { decision: 'pass', reason: 'pass', model: 'deepseek-chat' });
+    const stored = await h.model.getEnrollment(10);
+    const self = h.handler('Oi33Enrollment', 'get');
+    await h.api.Oi33EnrollmentHandler.prototype.get.call(self);
+    const student = self.response.body.enrollment;
+    assert.equal(student.realName, '学生乙');
+    assert.equal(student.status, 'approved');
+    for (const key of ['studentId', 'history', 'autoReview', 'reviewedBy']) {
+        assert.ok(Object.hasOwn(stored, key), key);
+        assert.ok(!Object.hasOwn(student, key), key);
+    }
+    const admin = (await reviewList(h)).response.body.enrollments[0];
+    assert.ok(!Object.hasOwn(admin, 'studentId'));
+    assert.equal(admin.autoReview.decision, 'pass');
+    assert.deepEqual(await h.model.getEnrollment(10), stored);
+});
+
 test('revision CAS prevents stale review/replay, rejection requires a reason and resubmission works', async () => {
     const h = harness();
     await h.model.submitEnrollment(10, 'system', { realName: '学生甲' }, 0);
     await assert.rejects(h.model.reviewEnrollment(10, 1, 'rejected', 1, ''));
-    await h.model.reviewEnrollment(10, 1, 'rejected', 1, '请补充名册编号');
-    const updated = await h.model.submitEnrollment(10, 'system', { realName: '学生甲', studentId: 'S01' }, 2);
+    await h.model.reviewEnrollment(10, 1, 'rejected', 1, '请核对学校');
+    const updated = await h.model.submitEnrollment(10, 'system', { realName: '学生甲', school: '测试中学' }, 2);
+    assert.equal(updated.school, '测试中学');
     assert.equal(updated.status, 'pending');
     assert.equal(updated.rejectionReason, undefined);
     await assert.rejects(h.model.reviewEnrollment(10, 1, 'approved', 2), /已更新/);
@@ -734,14 +762,16 @@ test('revision CAS prevents stale review/replay, rejection requires a reason and
 
 test('provision is batch-idempotent but never overwrites an existing identity', async () => {
     const h = harness();
-    const input = { uid: 10, domainId: 'system', realName: '学生甲', batchId: 'batch-1', rosterKey: 'row-1',
+    const input = { uid: 10, domainId: 'system', realName: '学生甲', studentId: 'S01', batchId: 'batch-1', rosterKey: 'row-1',
         accountType: 'temporary', contestScopes: temp().contestScopes, validUntil: future(), requiresPasswordChange: true };
     const first = await h.model.provisionEnrollment(input, 1);
     const second = await h.model.provisionEnrollment(input, 1);
     assert.equal(second.revision, first.revision);
+    assert.equal(second.studentId, 'S01');
     assert.equal(h.collection('oi33_enrollment').docs.length, 1);
     assert.equal(h.logs.length, 1);
     await assert.rejects(h.model.provisionEnrollment({ ...input, realName: '其他人' }, 1), /不能通过导入覆盖/);
+    await assert.rejects(h.model.provisionEnrollment({ ...input, studentId: 'S02' }, 1), /不能通过导入覆盖/);
     await assert.rejects(h.model.provisionEnrollment({ ...input, uid: 11, validUntil: undefined }, 1), /必须指定/);
 });
 
@@ -765,6 +795,37 @@ test('lifecycle disable/enable/extension/conversion keep UID, history and existi
     assert.equal(converted.history.length, 5);
 });
 
+test('enrollment routes use the public realname URLs and retain profile authorization', async () => {
+    const { routes } = await harness().hookMap();
+    for (const [name, path] of Object.entries(enrollmentUrls)) {
+        const route = routes.find(([key]) => key === name);
+        assert.equal(route?.[1], path);
+        assert.equal(route[3], 1, 'PRIV_USER_PROFILE is required');
+        const legacy = routes.find(([, url]) => url === path.replace('/realname', '/oi33/enrollment'));
+        assert.equal(legacy?.[2], route[2], 'Open legacy forms use the same submission handler');
+        assert.equal(legacy[3], route[3]);
+    }
+});
+
+test('old enrollment bookmarks redirect privately, respecting review permissions and recognized filters', async () => {
+    const h = harness();
+    const self = h.handler('Oi33Enrollment', 'get');
+    self.request.path = '/oi33/enrollment';
+    await h.api.Oi33EnrollmentHandler.prototype.get.call(self);
+    assert.equal(self.response.redirect, '/realname');
+    assert.equal(self.headers['Cache-Control'], 'private, no-store');
+    const review = h.handler('Oi33EnrollmentReview', 'get', { name: ' 张三 ', status: 'pending', page: '3', uid: '10' });
+    review.request.path = '/d/system/oi33/enrollment/review/';
+    await assert.rejects(h.api.Oi33EnrollmentReviewHandler.prototype.get.call(review), h.ForbiddenError);
+    review.user.privAll = true;
+    review.url = (name, { query }) => `/d/system${routeUrl(name)}?${new URLSearchParams(query)}`;
+    await h.api.Oi33EnrollmentReviewHandler.prototype.get.call(review);
+    const dest = new URL(review.response.redirect, 'https://oj.fixture.invalid');
+    assert.equal(dest.pathname, '/d/system/realname/review');
+    assert.deepEqual(Object.fromEntries(dest.searchParams), { name: '张三', status: 'unapproved', page: '3' });
+    assert.equal(review.headers['Cache-Control'], 'private, no-store');
+});
+
 test('HTTP hooks run after authentication and before prepare, rechecking existing sessions on every request', async () => {
     const h = harness(); const hooks = await h.hookMap();
     assert.equal(hooks.hooks['handler/create'], undefined);
@@ -786,7 +847,7 @@ test('temporary homepage redirects before data loading; forged domain/API/bulk r
     await h.model.provisionEnrollment({ uid: 10, domainId: 'system', realName: '学生甲', accountType: 'temporary', contestScopes: temp().contestScopes, validUntil: future() }, 1);
     const home = h.handler('Home', 'get');
     assert.equal(await hooks.run('handler/before-prepare', home), 'cleanup');
-    assert.equal(home.response.redirect, '/oi33_enrollment');
+    assert.equal(home.response.redirect, '/realname');
     await assert.rejects(h.api.enforceEnrollment(h.handler('ProblemSubmit', 'post', { tid: cid, domainId: 'other' })), /不能通过参数/);
     await assert.rejects(h.api.enforceEnrollment(h.handler('Api', 'get', { tid: cid })), h.ForbiddenError);
     await assert.rejects(h.api.enforceEnrollment(h.handler('RecordList', 'get', { tid: cid, all: '1' })), h.ForbiddenError);
@@ -1205,12 +1266,12 @@ test('review POST preserves the selected status, name and page and records a one
     const req = h.handler('Oi33EnrollmentReview', 'post', { returnStatus: 'unapproved', returnName: '张', returnPage: '2' }, 1);
     req.user.privAll = true;
     const urls = [];
-    req.url = (...args) => { urls.push(args); return '/oi33/enrollment/review?name=student'; };
+    req.url = (...args) => { urls.push(args); return '/realname/review?name=student'; };
     await h.api.Oi33EnrollmentReviewHandler.prototype.post.call(req, 'system', 10, 1, 'approve');
     assert.deepEqual(urls, [['oi33_enrollment_review', { query: { status: 'unapproved', name: '张', page: 2 } }]]);
     assert.equal(req.session.oi33EnrollmentNotice.uid, 10);
     assert.equal(req.session.oi33EnrollmentNotice.action, 'approve');
-    assert.equal(req.response.redirect, '/oi33/enrollment/review?name=student');
+    assert.equal(req.response.redirect, '/realname/review?name=student');
     assert.equal((await h.model.getEnrollment(10)).status, 'approved');
     req.args = {};
     await h.api.Oi33EnrollmentReviewHandler.prototype.get.call(req);
@@ -1277,7 +1338,7 @@ test('review password reset requires fresh administrator sudo and passes only se
     assert.equal(h.passwordControl.resets.length, 1);
     assert.deepEqual(h.passwordControl.resets[0], ['system', 10, 1, req.user]);
     assert.deepEqual(limits, [['oi33_reset_student_password', 3600, 60, '{{user}}']]);
-    assert.equal(req.response.redirect, '/oi33_enrollment_review');
+    assert.equal(req.response.redirect, '/realname/review');
     assert.equal(req.headers['Cache-Control'], 'private, no-store');
     assert.equal((await h.model.getEnrollment(10)).revision, 1, 'controller delegates resets instead of silently changing identity');
 });
@@ -1321,7 +1382,7 @@ test('private profile uses no-store and legacy request model cannot modify realn
     const old = loadTs('model/request.ts', { hydrooj: { db: { collection: h.collection }, ObjectId: FakeObjectId },
         './log': { addLog: async () => {}, logColl: h.collection('oi33_log') }, './user': { userColl: h.userColl }, './cat-map': { removeCatMapPlayer: async () => {} } });
     await assert.rejects(old.applyRequestPayload(10, { realname_flag: 3, realname_name: 'fake' }), /独立 enrollment/);
-    await assert.rejects(old.submitRequest(10, 'realname', 10, { realname_flag: 2 }), /enrollment/);
+    await assert.rejects(old.submitRequest(10, 'realname', 10, { realname_flag: 2 }), /\/realname\b/);
     assert.equal(h.userColl.docs.length, 0);
 });
 
@@ -1332,23 +1393,33 @@ test('templates render empty, pending, rejected, approved, temporary and review 
         }
     }
     const env = new nunjucks.Environment(new Loader(), { autoescape: true });
-    env.addGlobal('url', (name) => `/${name}`);
+    env.addGlobal('url', routeUrl);
     env.addGlobal('datetimeSpan', (date) => `<span class="time relative" data-timestamp="${new Date(date).getTime() / 1000}">2026-09-08</span>`);
     const context = { handler: { csrfToken: 'csrf-token' }, legacyVerified: false, isAdmin: false };
+    const retiredId = /学号|名册编号|studentId|S-private/;
+    const technicalNotes = /DeepSeek|自动审核|自动姓名审核|姓名合理性|证件核验|身份真伪|RAW-AI/i;
     const empty = env.render('oi33_enrollment.html', context);
     assert.ok(empty.includes('name="csrfToken"'));
     assert.ok(empty.includes('name="realName" required'));
     assert.ok(!empty.includes('name="realname_flag"'));
-    assert.ok(empty.includes('DeepSeek'));
-    assert.ok(empty.includes('学校、学号和申请班型不会发送'));
-    assert.ok(empty.includes('不核验身份真伪'));
-    for (const status of ['pending', 'rejected', 'approved']) {
-        const enrollment = { ...temp(), accountType: 'regular', status, realName: '<script>bad</script>', requestedGroups: ['班型'], revision: 1 };
+    for (const [field, label] of [['realName', '真实姓名'], ['school', '学校'], ['requestedGroups', '申请班型']]) {
+        assert.ok(empty.includes(`name="${field}"`));
+        assert.ok(empty.includes(label));
+    }
+    assert.doesNotMatch(empty, retiredId);
+    assert.doesNotMatch(empty, technicalNotes);
+    for (const [status, title] of [['pending', '等待实名审核'], ['rejected', '需要补充资料'], ['approved', '已完成实名认证']]) {
+        const enrollment = { ...temp(), accountType: 'regular', status, realName: '<script>bad</script>', studentId: 'S-private',
+            requestedGroups: ['班型'], revision: 1 };
         const html = env.render('oi33_enrollment.html', { ...context, enrollment });
         assert.ok(!html.includes('<script>bad</script>'));
         assert.ok(html.includes('&lt;script&gt;bad&lt;/script&gt;'));
+        assert.ok(html.includes(title));
+        assert.doesNotMatch(html, retiredId);
+        assert.doesNotMatch(html, technicalNotes);
     }
-    const temporary = env.render('oi33_enrollment.html', { ...context, enrollment: { ...temp(), realName: '学生甲', revision: 1 } });
+    const temporary = env.render('oi33_enrollment.html', { ...context, enrollment: { ...temp(), realName: '学生甲', studentId: 'S-private', revision: 1 } });
+    assert.doesNotMatch(temporary, retiredId);
     assert.ok(temporary.includes('进入比赛 1'));
     assert.ok(temporary.includes('<span class="time relative"'));
     assert.ok(!temporary.includes('&lt;span class='));
@@ -1357,13 +1428,15 @@ test('templates render empty, pending, rejected, approved, temporary and review 
     assert.ok(review.includes('下一页'));
     assert.ok(review.includes('<span class="time relative"'));
     const base = { _id: 10, accountType: 'regular', enabled: true, status: 'approved', realName: '张三',
+        studentId: 'S-private',
         reviewedBy: 0, revision: 2, history: [{ revision: 2, action: 'auto_approved', operator: 0, at: new Date() }],
         autoReview: { decision: 'pass', reason: 'RAW-AI-PRIVATE-REASON', model: 'RAW-AI-MODEL', revision: 1 } };
     const autoPage = env.render('oi33_enrollment.html', { ...context, enrollment: base });
     assert.ok(autoPage.includes('已完成实名认证'));
-    assert.ok(autoPage.includes('自动姓名审核通过'));
-    assert.ok(autoPage.includes('不是证件核验'));
+    assert.doesNotMatch(autoPage, technicalNotes);
+    assert.doesNotMatch(autoPage, retiredId);
     const autoAdmin = env.render('oi33_enrollment_review.html', { ...context, enrollments: [base], page: 1, pages: 1, total: 1 });
+    assert.doesNotMatch(autoAdmin, retiredId);
     assert.ok(autoAdmin.includes('审核来源：DeepSeek 自动姓名审核通过'));
     assert.ok(autoAdmin.includes('系统'));
     assert.ok(!autoAdmin.includes('操作人 UID 0'));
@@ -1376,9 +1449,11 @@ test('templates render empty, pending, rejected, approved, temporary and review 
         const pending = { ...base, status: 'pending', reviewedBy: undefined, autoReview: { decision: 'review', reason, model: 'RAW-AI-MODEL' } };
         const self = env.render('oi33_enrollment.html', { ...context, enrollment: pending });
         const admin = env.render('oi33_enrollment_review.html', { ...context, enrollments: [pending], page: 1, pages: 1, total: 1 });
-        assert.ok(self.includes('人工审核'));
+        assert.ok(self.includes('申请已提交，正在等待审核。如需更正，可修改后重新提交。'));
+        assert.doesNotMatch(self, technicalNotes);
+        assert.doesNotMatch(self, retiredId);
+        assert.doesNotMatch(admin, retiredId);
         assert.ok(admin.includes('自动审核转人工'));
-        assert.ok(!self.includes('RAW-AI'));
         assert.ok(!admin.includes('RAW-AI'));
         assert.ok(!self.includes('已完成实名认证'));
     }

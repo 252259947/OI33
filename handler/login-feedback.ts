@@ -33,6 +33,26 @@ export function installLoginFeedback(h: any) {
     };
 }
 
-export function applyLoginFeedback(ctx: any) {
+export function applyLoginFeedback(ctx: any, types: typeof import('hydrooj').Types) {
     ctx.on('handler/create/http', installLoginFeedback);
+    // Hydro looks up email first, but its login decorator rejects identifiers
+    // over 31 characters before that lookup. Extend only the login parameter,
+    // keeping native normalization, password checks, rate limits and MFA.
+    const username = types.Username?.[1];
+    const email = types.Email?.[1];
+    if (!username || !email) return;
+    const validate = (value: string) => username(value) || (typeof value === 'string'
+        && value.length <= 254 && email(value));
+    let installed: { validate: typeof validate } | undefined;
+    ctx.on('handler/before/UserLogin#post', (h: any) => {
+        // The framework's decorator reads the class prototype, not the
+        // instance (which can have an empty __param field of its own).
+        const field = Object.getPrototypeOf(h).__param?.UserLoginHandler?.post?.find((item: any) => item.name === 'uname');
+        if (field?.validate !== username) return;
+        field.validate = validate;
+        installed = field;
+    });
+    ctx.on('dispose', () => {
+        if (installed?.validate === validate) installed.validate = username;
+    });
 }

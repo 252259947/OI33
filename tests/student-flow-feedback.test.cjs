@@ -10,7 +10,30 @@ function load(name) {
     return mod.exports;
 }
 const { installRecordQueueDelivery } = load('record-delivery.ts');
-const { installLoginFeedback } = load('login-feedback.ts');
+const { installLoginFeedback, applyLoginFeedback } = load('login-feedback.ts');
+
+test('email validation is limited to the login identifier and restored on unload', () => {
+    const hooks = {};
+    const username = s => s.length >= 3 && s.length <= 31;
+    const email = s => /^[a-z]+@example\.org$/.test(s);
+    const login = { name: 'uname', validate: username };
+    const registration = { name: 'uname', validate: username };
+    const password = { name: 'password', validate: s => s.length >= 6 };
+    const h = Object.create({ __param: { UserLoginHandler: { post: [login, password] }, UserRegisterWithCodeHandler: { post: [registration] } } });
+    h.__param = undefined;
+    applyLoginFeedback({ on: (event, fn) => { hooks[event] = fn; } }, { Username: [String, username], Email: [String, email] });
+    const long = 'x'.repeat(32) + '@example.org';
+    hooks['handler/before/UserLogin#post'](h);
+    hooks['handler/before/UserLogin#post'](h);
+    assert.equal(login.validate(long), true);
+    assert.equal(login.validate('x'.repeat(32)), false);
+    assert.equal(login.validate('x'.repeat(255) + '@example.org'), false);
+    assert.equal(login.validate('student'), true);
+    assert.equal(registration.validate(long), false);
+    assert.equal(password.validate('abc'), false);
+    hooks.dispose();
+    assert.equal(login.validate, username);
+});
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('record queue retains same-rid final updates arriving during asynchronous sends and serializes concurrent drains', async () => {

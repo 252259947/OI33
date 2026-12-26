@@ -6,7 +6,7 @@ const nunjucks = require('nunjucks');
 const { buildSync } = require('esbuild');
 
 const root = path.resolve(__dirname, '..');
-const route = '/oi33/enrollment/review';
+const route = '/realname/review';
 class Loader extends nunjucks.Loader {
     getSource(name) {
         return { src: name === 'layout/basic.html' ? '{% block content %}{% endblock %}'
@@ -41,13 +41,14 @@ test('review filters render exactly three status choices, selected status, and a
         const html = render({ filterStatus, filterName: '张三' });
         const status = form(html, 'data-enrollment-status-filter');
         assert.match(status, /method="get"/);
-        assert.match(status, /action="\/oi33\/enrollment\/review"/);
+        assert.ok(status.includes('action="' + route + '"'));
         assert.deepEqual([...status.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)]
             .map((match) => [match[1], match[2]]), [['', '全部'], ['approved', '已审核'], ['unapproved', '审核未通过']]);
         assert.match(status, new RegExp(`<option value="${filterStatus}" selected>`));
         assert.doesNotMatch(status, /name="(?:name|uid|page)"/);
         const search = form(html, 'data-enrollment-name-filter');
         assert.match(search, /method="get"/);
+        assert.ok(search.includes('action="' + route + '"'));
         assert.match(search, new RegExp(`type="hidden" name="status" value="${filterStatus}"`));
         assert.match(search, /type="text" name="name" maxlength="80" value="张三"/);
         assert.match(search, /学生姓名/);
@@ -132,7 +133,7 @@ test('password reset controls require a server allowlist and use CSRF-protected 
     const html = render({ enrollments: [entry], passwordResetAllowedUids: [45] });
     const reset = form(html, 'data-enrollment-password-reset');
     assert.match(reset, /method="post"/);
-    assert.match(reset, /action="\/oi33\/enrollment\/review"/);
+    assert.ok(reset.includes('action="' + route + '"'));
     for (const [name, value] of [['csrfToken', 'csrf-test'], ['uid', '45'], ['revision', '9'], ['action', 'reset_password']]) {
         assert.match(reset, new RegExp(`type="hidden" name="${name}" value="${value}"`));
     }

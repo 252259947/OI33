@@ -3,8 +3,10 @@
 .oi33-enrollment .oi33-enrollment__profile-link { color: var(--oi33-text, #182033); -webkit-text-fill-color: currentColor; text-decoration: none; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .oi33-enrollment .oi33-enrollment__profile-link:is(:hover, :focus-visible) { color: var(--oi33-brand-strong, #4546c7); text-decoration: underline; }
 .oi33-enrollment .oi33-enrollment__profile-link:focus-visible { outline: 2px solid var(--oi33-brand, #5b5ce2); outline-offset: 3px; border-radius: 2px; }
-.oi33-enrollment__muted { color: var(--oi33-text-secondary, #64748b); font-size: 14px; line-height: 1.7; }
-.oi33-enrollment__form { display: grid; gap: 18px; margin-top: 24px; }
+.oi33-enrollment__muted { color: var(--oi33-text-2, #526078); font-size: 14px; line-height: 1.7; }
+.oi33-enrollment__form { display: grid; gap: 18px; margin: 0; }
+.oi33-enrollment__form > .oi33-enrollment__muted { margin: 0; }
+.oi33-enrollment__required { color: var(--oi33-danger, #d14355); }
 .oi33-enrollment label { display: grid; gap: 8px; font-weight: 600; }
 .oi33-enrollment__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .oi33-enrollment .textbox, .oi33-enrollment .select { width: 100%; min-height: 44px; margin: 0; }
@@ -42,6 +44,14 @@
 :is(.theme--dark, [data-mantine-color-scheme="dark"]) .oi33-enrollment__notice { background: #29283e; color: #dddafa; border-color: #4a466a; }
 @media (max-width: 600px) {
   .oi33-enrollment .section__body { padding: 18px; }
+  .oi33-enrollment__form { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .oi33-enrollment__form label { min-width: 0; font-size: 14px; }
+  .oi33-enrollment__form .textbox { min-width: 0; font-size: 16px; }
+  .oi33-enrollment__form > .button { width: 100%; min-height: 46px; }
+  :is(.theme--dark, [data-mantine-color-scheme="dark"]) .oi33-enrollment__form > .primary.button {
+    color: var(--oi33-surface);
+    -webkit-text-fill-color: var(--oi33-surface);
+  }
   .oi33-enrollment__grid { grid-template-columns: minmax(0, 1fr); }
   .oi33-enrollment__details { grid-template-columns: minmax(0, 1fr); gap: 5px; }
   .oi33-enrollment__details dd { margin-bottom: 10px; }

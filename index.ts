@@ -37,7 +37,6 @@ import { apply as applyPersonalFiles } from './handler/personal-files';
 import { apply as applyTrainingAccess } from './handler/training-access';
 import { apply as applyTrainingProgress } from './handler/training-progress';
 import { apply as applyScoreboardIdentity } from './handler/scoreboard-identity';
-import { apply as applyMobileAccess } from './handler/mobile-access';
 import { apply as applyAccountBatch } from './handler/account-batch';
 import { backfillAllCatFood } from './model/user';
 import { ensureModerationIndexes } from './model/moderate';
@@ -86,7 +85,6 @@ async function maintainSchoolCatRewards() {
 
 export async function apply(ctx: Context) {
     installEditorDraftBuildPlugin();
-    applyMobileAccess(ctx);
     applyPatches(ctx);
     applyTheme(ctx);
     await applyEnrollment(ctx);

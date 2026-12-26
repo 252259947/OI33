@@ -84,6 +84,13 @@ function session() {
     return { status: response.status, body, location: response.headers.get('location'), cache: response.headers.get('cache-control'), vary: response.headers.get('vary') };
   };
 }
+// With Hydro's actual guest privileges, protected routes redirect to login.
+// Its JSON transport returns HTTP 200 with only the local login URL.
+function guestLoginOnly(result, route) {
+  if (result.status !== 200 || Object.keys(result.body || {}).join() !== 'url') return false;
+  const target = new URL(result.body.url, base);
+  return target.origin === base && target.pathname === '/login' && target.searchParams.get('redirect') === route;
+}
 async function login(request, uname, pwd = password) {
   await request('/login');
   const result = await request('/login', { uname, password: pwd, rememberme: 'false' });
@@ -413,12 +420,14 @@ async function checkHomeworkAccess(db, actors, fixtureData) {
   check('old no-class homework also denies student direct URLs', result.status >= 400 && result.status < 500);
   await coach('/oi33/education/classes', { operation: 'update', name: '基础班', uids: '4,5,6', originalUids: (await db.collection('user.group').findOne({ domainId: 'system', name: '基础班' })).uids.join(',') });
 }
-async function probeMessageSubscription(credential) {
+async function probeMessageSubscription(credential, headers) {
   secrets.push(credential);
   return new Promise((resolve) => {
     // No Cookie or Authorization header: identity is supplied only in the
     // subscription payload, matching Hydro's browser gateway credential path.
-    const socket = new WebSocket('ws://127.0.0.1:8899/websocket');
+    const url = 'ws://127.0.0.1:8899/websocket';
+    // Hydro's ws dependency supports the browser headers that Node's built-in client cannot set.
+    const socket = headers ? new (require('ws'))(url, { headers }) : new WebSocket(url);
     let settled = false;
     const done = (result) => {
       if (settled) return;
@@ -480,11 +489,12 @@ const { db, UserModel, DomainModel, ProblemModel, ContestModel, TrainingModel, D
 exports.apply = async function(ctx) {
   const base = ${JSON.stringify(root)};
   require(base + '/handler/patches.ts').applyPatches(ctx);
-  for (const name of ['mobile-access', 'theme', 'enrollment', 'education', 'homework-access', 'recent-learning', 'student-picker', 'personal-files', 'account-batch', 'account-username', 'editor-settings', 'timed-challenge', 'training-access', 'training-progress', 'scoreboard-identity', 'homepage', 'article', 'user']) await require(base + '/handler/' + name + '.ts').apply(ctx);
+  for (const name of ['theme', 'enrollment', 'education', 'homework-access', 'recent-learning', 'student-picker', 'personal-files', 'account-batch', 'account-username', 'editor-settings', 'timed-challenge', 'training-access', 'training-progress', 'scoreboard-identity', 'homepage', 'article', 'user']) await require(base + '/handler/' + name + '.ts').apply(ctx);
   if (!await DomainModel.get('system')) await DomainModel.add('system', 2, 'Isolated QA', 'Synthetic fixture only');
   const users = {};
   for (const [name, uid, priv] of [['nobody',0,PRIV.PRIV_DEFAULT],['qa_admin',2,PRIV.PRIV_ALL],['qa_coach',3,PRIV.PRIV_DEFAULT],['qa_student',4,PRIV.PRIV_DEFAULT],['qa_outsider',5,PRIV.PRIV_DEFAULT],['qa_new',6,PRIV.PRIV_DEFAULT],['qa_other_coach',7,PRIV.PRIV_DEFAULT],['qa_power_student',8,PRIV.PRIV_DEFAULT],['qa_coach_no_file',9,PRIV.PRIV_DEFAULT & ~PRIV.PRIV_CREATE_FILE],['qa_learning_student',10,PRIV.PRIV_DEFAULT],['qa_name_student',11,PRIV.PRIV_DEFAULT]]) {
-    users[name] = await UserModel.create(name + '@fixture.invalid', name, ${JSON.stringify(password)}, uid, '127.0.0.1', uid === 0 ? priv | PRIV.PRIV_REGISTER_USER : priv);
+    // Hydro guests have registration permission without the signed-in user profile bit.
+    users[name] = await UserModel.create(name + '@fixture.invalid', name, ${JSON.stringify(password)}, uid, '127.0.0.1', uid === 0 ? PRIV.PRIV_REGISTER_USER : priv);
   }
   await DomainModel.addRole('system', 'coach', PERM.PERM_DEFAULT | PERM.PERM_CREATE_HOMEWORK | PERM.PERM_EDIT_HOMEWORK_SELF | PERM.PERM_EDIT_PROBLEM);
   await DomainModel.setUserRole('system', 3, 'coach', true);
@@ -579,6 +589,16 @@ exports.apply = async function(ctx) {
       `status=${page.status}`);
   }
   const emailLogin = session();
+  const longEmail = 'qa_learning_student@fixture.invalid';
+  const parent = session();
+  await parent('/login');
+  const wrongPassword = await parent('/login', { uname: longEmail, password: 'wrong-password', rememberme: 'false' });
+  check('long registered email still requires the correct password', wrongPassword.status === 403
+    && wrongPassword.body.error?.name === 'LoginError');
+  await login(parent, longEmail);
+  const parentProfile = await parent('/realname');
+  check('parent email longer than the username limit reaches the corresponding account',
+    parentProfile.status === 200 && parentProfile.body.legacyVerified === true);
   await login(emailLogin, 'qa_student@fixture.invalid');
   const emailProfile = await emailLogin('/homework', null, { html: true });
   check('registered email still signs into the normal student homework view', emailProfile.status === 200
@@ -604,20 +624,38 @@ exports.apply = async function(ctx) {
   const originalArticle = await db.collection('document').findOne({ domainId: 'system', docId: new ObjectId(fixtureData.articleId) });
   check('article excerpt rendering never rewrites stored Markdown', originalArticle.content === fixtureData.articleContent);
   const phoneHeaders = { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile Safari' };
+  const androidHeaders = { 'User-Agent': 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36',
+    'Sec-CH-UA-Mobile': '?1' };
+  const signupLink = /<a\b(?=[^>]*oi33-mobile-signup)(?=[^>]*href="\/register")[^>]*>/;
+  const mobileHome = await anonymousUx('/', null, { html: true, headers: phoneHeaders });
+  check('iPhone guest sees the homepage with direct registration', mobileHome.status === 200
+    && mobileHome.body.raw?.includes('oi33-home__hero') && signupLink.test(mobileHome.body.raw));
+  const mobileRegister = await anonymousUx('/register', null, { html: true, headers: androidHeaders });
+  check('Android guest can open registration without a redundant signup link', mobileRegister.status === 200
+    && mobileRegister.body.raw?.includes('name="mail"') && !signupLink.test(mobileRegister.body.raw));
   const mobilePage = await student('/homework', null, { html: true, headers: phoneHeaders });
-  check('real mobile middleware rejects phone page before normal application rendering', mobilePage.status === 403
-    && (mobilePage.body.raw || '').includes('请使用电脑访问') && !(mobilePage.body.raw || '').includes('oi33-nav__main'));
-  const mobilePost = await coach('/homework/create', { operation: 'update', title: 'QA phone forbidden' }, { headers: phoneHeaders });
-  check('real mobile middleware rejects phone POST with structured denial', mobilePost.status === 403
-    && mobilePost.body.error?.code === 'PHONE_BROWSER_UNSUPPORTED');
-  check('mobile denial responses are private and vary by device headers', /no-store/.test(mobilePage.cache)
-    && /User-Agent/i.test(mobilePage.vary) && /Sec-CH-UA-Mobile/i.test(mobilePage.vary));
+  check('signed-in phone user sees homework and navigation without registration', mobilePage.status === 200
+    && mobilePage.body.raw?.includes('oi33-nav__main') && mobilePage.body.raw.includes('name="q"') && !signupLink.test(mobilePage.body.raw));
+  const hintedPage = await student('/homework', null, { headers: { 'Sec-CH-UA-Mobile': '?1' } });
+  check('mobile client hint does not block JSON responses', hintedPage.status === 200 && Array.isArray(hintedPage.body.tdocs));
+  const restricted = await student('/realname/review', null, { headers: androidHeaders });
+  check('a phone does not grant students account management access', restricted.status === 403);
   await checkHomepage(student, 'verified empty');
-  for (const [actor, route] of [[applicant, '/oi33/enrollment'], [admin, '/oi33/enrollment/review'],
+  for (const [actor, route] of [[applicant, '/realname'], [admin, '/realname/review'],
     [admin, '/oi33/accounts/batch'], [admin, '/oi33/education/access'], [coach, '/oi33/education/classes']]) {
     const html = await actor(route, null, { html: true });
     check(`real HTML template renders ${route}`, html.status === 200 && /<html/.test(html.body.raw || ''), `status ${html.status}`);
     check(`private template no-store ${route}`, /no-store/.test(html.cache));
+    if (route === '/realname') {
+      check('student menu uses the new real-name route and omits administrator actions', html.body.raw.includes('href="/realname"')
+        && !html.body.raw.includes('href="/realname/review"') && !html.body.raw.includes('href="/oi33/enrollment"'));
+      check('student form omits redundant fields and provider details',
+        !/name="studentId"|学号|名册编号|DeepSeek|姓名合理性/i.test(html.body.raw));
+    }
+    if (route === '/realname/review') {
+      check('review filters use the canonical administrator route', html.body.raw.includes('action="/realname/review"')
+        && !html.body.raw.includes('action="/oi33/enrollment/review"'));
+    }
   }
   const beforeCsrf = await db.collection('oi33_account_batch').countDocuments();
   const crossSite = await admin('/oi33/accounts/batch', { users: 'qa_forged,QA Forged', accountType: 'regular' }, { referer: 'https://untrusted.example.test/' });
@@ -625,12 +663,14 @@ exports.apply = async function(ctx) {
   check('rejected cross-origin request created no preview', await db.collection('oi33_account_batch').countDocuments() === beforeCsrf);
   let result = await applicant('/homework/create');
   check('unverified account cannot create homework', result.status >= 400 && result.status < 500, JSON.stringify(result.body));
-  result = await applicant('/oi33/enrollment', { realName: 'QA New Student', school: 'QA School', studentId: 'QA06', requestedGroups: '基础班', revision: '0' });
-  check('new applicant submits real enrollment over HTTP', result.status < 400, JSON.stringify(result.body));
+  result = await applicant('/realname', { realName: 'QA New Student', school: 'QA School', studentId: 'QA06', requestedGroups: '基础班', revision: '0' },
+    { headers: androidHeaders });
+  check('new applicant submits real enrollment by Android POST', result.status < 400, JSON.stringify(result.body));
   let doc = await db.collection('oi33_enrollment').findOne({ _id: 6 });
-  check('enrollment persisted pending', doc?.status === 'pending' && doc.revision === 1);
+  check('enrollment persisted pending without obsolete number', doc?.status === 'pending' && doc.revision === 1
+    && !('studentId' in doc) && doc.school === 'QA School' && doc.requestedGroups.join(',') === '基础班');
   await checkHomepageFortune(applicant, 'pending applicant', false);
-  result = await admin('/oi33/enrollment/review', { uid: '6', revision: '1', action: 'approve' });
+  result = await admin('/realname/review', { uid: '6', revision: '1', action: 'approve' });
   check('administrator approves real application over HTTP', result.status < 400, JSON.stringify(result.body));
   doc = await db.collection('oi33_enrollment').findOne({ _id: 6 });
   check('enrollment persisted approved', doc?.status === 'approved' && doc.revision === 2);
@@ -709,9 +749,9 @@ exports.apply = async function(ctx) {
   await checkHomeworkAccess(db, { coach, otherCoach, student, applicant, outsider, powerfulStudent }, fixtureData);
   const learningStudent = session();
   await login(learningStudent, 'qa_learning_student');
-  await checkLearningUx({ db, check, actors: { admin, coach, otherCoach, student, applicant, outsider, learningStudent },
+  await checkLearningUx({ db, check, guestLoginOnly, actors: { admin, coach, otherCoach, student, applicant, outsider, learningStudent },
     fixtureData, session, login });
-  await checkEditorSettings({ db, check, actors: { student, outsider }, fixtureData, session, login });
+  await checkEditorSettings({ db, check, guestLoginOnly, actors: { student, outsider }, fixtureData, session, login });
   await checkChallengeSettings({ check, db, student, coach, session, login, fixtureData, password });
   await checkAccountUsername({ db, check, session, login, password });
   await checkPublicStudentIdentity({ db, check, actors: { student, coach, admin }, fixtureData, session, login, report });
@@ -739,8 +779,12 @@ exports.apply = async function(ctx) {
   check('fixture login sessions exist for WebSocket credential tests', !!normalToken && !!tempToken);
   let subscription = await probeMessageSubscription(normalToken._id);
   check('anonymous WebSocket accepts verified regular user credential subscription', subscription.accept?.includes('message:4'), JSON.stringify(subscription));
+  subscription = await probeMessageSubscription(normalToken._id, phoneHeaders);
+  check('iPhone WebSocket accepts a verified student subscription', subscription.accept?.includes('message:4'), JSON.stringify(subscription));
   subscription = await probeMessageSubscription(tempToken._id);
   check('anonymous WebSocket rejects temporary credential message subscription', subscriptionDenied(subscription), JSON.stringify(subscription));
+  subscription = await probeMessageSubscription(tempToken._id, androidHeaders);
+  check('Android WebSocket retains temporary account restrictions', subscriptionDenied(subscription), JSON.stringify(subscription));
   result = await temp(`/contest/${fixtureData.tid}`);
   check('temporary account can open assigned contest', result.status < 400, JSON.stringify(result.body));
   result = await temp(`/contest/${fixtureData.otherTid}`);

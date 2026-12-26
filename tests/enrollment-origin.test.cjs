@@ -47,7 +47,8 @@ test('account mutation source check accepts only genuine same-origin browser sub
     const h = harness();
     for (const headers of [
         { origin: 'https://oj.fixture.invalid' },
-        { referer: 'https://oj.fixture.invalid/oi33/enrollment/review?name=student' },
+        { referer: 'https://oj.fixture.invalid/realname' },
+        { referer: 'https://oj.fixture.invalid/realname/review?name=student' },
         { origin: 'https://oj.fixture.invalid', referer: 'https://oj.fixture.invalid/sudo' },
         { origin: 'https://oj.fixture.invalid:443', 'sec-fetch-site': 'same-origin' },
         { origin: '', referer: 'https://oj.fixture.invalid/home/security', 'sec-fetch-site': 'none' },

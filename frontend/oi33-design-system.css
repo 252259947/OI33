@@ -525,6 +525,25 @@ table {
   background: transparent;
 }
 
+.oi33-mobile-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header--mobile .oi33-mobile-signup {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  color: var(--oi33-surface);
+  background: var(--oi33-brand-strong, #4546c7);
+  font-size: 15px;
+  font-weight: 700;
+}
+
 .header--mobile .hamburger-inner,
 .header--mobile .hamburger-inner::before,
 .header--mobile .hamburger-inner::after {
@@ -1034,6 +1053,20 @@ table {
   font-size: 15px;
 }
 
+.oi33-auth__email {
+  display: block;
+  margin-top: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--oi33-line);
+  border-radius: var(--oi33-radius-sm);
+  color: var(--oi33-text);
+  background: var(--oi33-surface-2);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .oi33-auth__options {
   display: flex;
   align-items: center;
@@ -1055,11 +1088,12 @@ table {
   margin: 0;
 }
 
-.oi33-auth__submit {
+.oi33-auth input.oi33-auth__submit {
   width: 100%;
   min-height: 48px;
   margin: 0 0 14px;
-  color: #fff;
+  color: var(--oi33-surface);
+  -webkit-text-fill-color: currentColor;
   border: 0;
   background: var(--oi33-brand);
 }
@@ -1312,6 +1346,16 @@ table {
     white-space: normal;
   }
 
+  .nav.oi33-nav .dropdown-target.menu .menu__link,
+  .nav.oi33-nav .dropdown-target.menu .menu__link:visited {
+    color: var(--oi33-text);
+  }
+
+  .nav.oi33-nav .dropdown-target.menu .menu__link:is(:hover, :active, :focus-visible) {
+    color: var(--oi33-text);
+    background: var(--oi33-surface-2);
+  }
+
   .oi33-nav__signup {
     margin: 0;
   }
@@ -1491,9 +1535,13 @@ table {
     display: inline !important;
   }
 
+  :is(.page--user_login, .page--user_register, .page--user_register_with_code) .main > .row {
+    width: 100%;
+    min-width: 0;
+  }
+
   .oi33-auth {
-    margin-right: 0;
-    margin-left: 0;
+    margin-inline: auto;
     border-radius: 18px;
   }
 
@@ -1502,7 +1550,13 @@ table {
   }
 
   .oi33-auth__form {
-    padding: 34px 22px;
+    min-width: 0;
+    padding: 26px 20px;
+  }
+
+  .oi33-auth .oi33-field input {
+    min-width: 0;
+    font-size: 16px;
   }
 
   .oi33-auth__options {
@@ -1521,6 +1575,33 @@ table {
   .oi33-footer__links {
     justify-content: flex-start;
   }
+}
+
+@media (max-width: 600px) {
+  .oi33-home__content .section,
+  .oi33-enrollment .section { margin-inline: 0; }
+  :is(.page--user_login, .page--user_register, .page--user_register_with_code) #panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+    background: linear-gradient(170deg, var(--oi33-brand-soft), var(--oi33-bg) 60%);
+  }
+  :is(.page--user_login, .page--user_register, .page--user_register_with_code) .nav--placeholder { display: none; }
+  :is(.page--user_login, .page--user_register, .page--user_register_with_code) .main {
+    flex: 1 0 auto;
+    min-height: 0;
+    padding: 20px 0;
+  }
+  :is(.page--user_login, .page--user_register, .page--user_register_with_code) .oi33-footer {
+    background: var(--oi33-surface);
+    color: var(--oi33-text-2);
+  }
+  :is(.page--user_login, .page--user_register, .page--user_register_with_code) .oi33-footer a {
+    color: var(--oi33-text-2);
+  }
+  .oi33-auth__form h2 { font-size: 24px; }
+  .oi33-auth__lead { margin-bottom: 18px; }
+  .oi33-auth .oi33-field { margin-bottom: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

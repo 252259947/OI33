@@ -62,7 +62,7 @@ export async function applyRequestPayload(uid: number, payload: Oi33RequestPaylo
 }
 
 export async function submitRequest(uid: number, kind: Oi33RequestKind, requester: number, payload: Oi33RequestPayload) {
-    if (kind === 'realname') throw new Error('请通过 /oi33/enrollment 提交实名申请。');
+    if (kind === 'realname') throw new Error('请通过 /realname 提交实名申请。');
     const stale = await requestColl.find({ uid, kind, status: 'pending' }).project({ _id: 1 }).toArray();
     if (stale.length) {
         const staleIds = stale.map((d) => d._id);

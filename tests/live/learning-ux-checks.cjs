@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { ObjectId } = require('mongodb');
 
-exports.checkLearningUx = async function ({ db, check, actors, fixtureData, session, login }) {
+exports.checkLearningUx = async function ({ db, check, guestLoginOnly, actors, fixtureData, session, login }) {
   const { coach, otherCoach, student, applicant, learningStudent } = actors;
   const { pid, otherPid, trainingId, acceptedStatus, wrongStatus } = fixtureData;
   const query = values => new URLSearchParams(values).toString();
@@ -129,8 +129,8 @@ exports.checkLearningUx = async function ({ db, check, actors, fixtureData, sess
   const search = values => `/oi33/education/students?${query(values)}`;
   for (const [label, actor] of [['student', student], ['anonymous', session()]]) {
     result = await actor(search({ q: 'QA' }));
-    check(`${label} cannot query teaching student names`, result.status >= 400 && result.status < 500
-      && !result.body.students);
+    check(`${label} cannot query teaching student names`, !result.body.students && (label === 'anonymous'
+      ? guestLoginOnly(result, search({ q: 'QA' })) : result.status === 403), `HTTP ${result.status}, keys ${Object.keys(result.body)}`);
   }
   result = await student(search({ q: 'QA', domainId: 'qa_upload_other' }));
   check('student picker refuses an actual coach role borrowed from another domain', result.status === 403

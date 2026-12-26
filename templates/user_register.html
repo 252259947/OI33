@@ -18,7 +18,7 @@
         <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
         <label class="oi33-field">
           {{ _('Email') }}
-          <input name="mail" type="email" autofocus autocomplete="email" required>
+          <input name="mail" type="email" autofocus autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" required>
         </label>
         <div class="oi33-auth__captcha">{{ captcha|safe }}</div>
         <input id="submit" type="submit" value="{% if verifyEmail %}{{ _('Send Verification Email') }}{% else %}下一步{% endif %}" class="oi33-auth__submit">

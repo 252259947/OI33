@@ -38,6 +38,8 @@ Ignored: '已忽略'
 
 # --- Page titles (used by handler.renderTitle for browser tab) ---
 oi33_admin: 'huaji OJ 管理后台'
+oi33_enrollment: '实名与账号'
+oi33_enrollment_review: '实名审核与账号管理'
 oi33_judge_monitor: '评测机监控'
 oi33_migrate: '数据迁移'
 oi33_coin_inc: '发放硬币'

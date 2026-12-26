@@ -65,7 +65,7 @@ exports.checkChallengeSettings = async function ({ check, db, student, coach, se
     await db.collection('oi33_log').countDocuments({ action: 'problem_challenge_minutes', operator: 2 }) === 2);
 };
 
-exports.checkEditorSettings = async function ({ db, check, actors, fixtureData, session, login }) {
+exports.checkEditorSettings = async function ({ db, check, guestLoginOnly, actors, fixtureData, session, login }) {
   const { student, outsider } = actors;
   const route = '/oi33/editor-settings';
   const collection = db.collection('oi33_editor_settings');
@@ -91,9 +91,9 @@ exports.checkEditorSettings = async function ({ db, check, actors, fixtureData, 
       && await collection.countDocuments() === 0 && /no-store/.test(result.cache), JSON.stringify(result.body));
   result = await session()(route);
   check('anonymous editor settings GET is refused by the real login guard',
-    result.status >= 400 && result.status < 500 && !result.body.settings);
+    guestLoginOnly(result, route) && !result.body.settings);
   result = await post(session(), { fontSize: 23 });
-  check('anonymous editor settings POST creates no preference', result.status >= 400 && result.status < 500
+  check('anonymous editor settings POST creates no preference', guestLoginOnly(result, route)
     && await collection.countDocuments() === 0);
 
   const initialA = { fontSize: 23, tabSize: 4, theme: 'vs-dark' };

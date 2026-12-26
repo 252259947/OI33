@@ -6,7 +6,10 @@
         <span>huaji OJ</span>
       </a>
     </div>
-    <div class="float-right">
+    <div class="float-right oi33-mobile-actions">
+      {% if page_name not in ['user_register', 'user_register_with_code', 'user_register_mail_sent'] and not handler.user.hasPriv(PRIV.PRIV_USER_PROFILE) and handler.user.hasPriv(PRIV.PRIV_REGISTER_USER) and model.system.get('server.login') %}
+        <a class="oi33-mobile-signup" href="{{ url('user_register') }}">注册</a>
+      {% endif %}
       {% include "partials/hamburger.html" %}
     </div>
   </div></div>

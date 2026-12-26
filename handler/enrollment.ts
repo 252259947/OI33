@@ -304,23 +304,36 @@ export function protectEnrollmentConnection(h: any) {
     }));
 }
 
+// Hydro can serialize the same response as JSON. Keep private review and
+// import metadata out of the student response as well as the HTML.
+function studentEnrollment(doc: Enrollment | null) {
+    if (!doc) return null;
+    const { _id, realName, school, requestedGroups, revision, enabled, status, accountType,
+        validFrom, validUntil, contestScopes, rejectionReason, requiresPasswordChange } = doc;
+    return { _id, realName, school, requestedGroups, revision, enabled, status, accountType,
+        validFrom, validUntil, contestScopes, rejectionReason, requiresPasswordChange };
+}
+
 export class Oi33EnrollmentHandler extends Handler {
     async get() {
         privateResponse(this);
+        if (/\/oi33\/enrollment\/?$/i.test(this.request.path)) {
+            this.response.redirect = this.url('oi33_enrollment');
+            return;
+        }
         const enrollment = await getEnrollment(this.user._id);
         const legacy = !enrollment ? await userColl.findOne({ _id: this.user._id }) : null;
         this.response.template = 'oi33_enrollment.html';
-        this.response.body = { enrollment, legacyVerified: (legacy?.realname_flag || 0) >= 1,
+        this.response.body = { enrollment: studentEnrollment(enrollment), legacyVerified: (legacy?.realname_flag || 0) >= 1,
             isAdmin: isEducationAdmin(this.user), canManageAccounts: isAccountAdmin(this.user),
             active: enrollment ? enrollmentActivity(enrollment) : null };
     }
 
     @param('realName', Types.String)
     @param('school', Types.String, true)
-    @param('studentId', Types.String, true)
     @param('requestedGroups', Types.String, true)
     @param('revision', Types.UnsignedInt)
-    async post(domainId: string, realName: string, school = '', studentId = '', requestedGroups = '', revision = 0) {
+    async post(domainId: string, realName: string, school = '', requestedGroups = '', revision = 0) {
         privateResponse(this);
         await this.limitRate('enrollment_submit', 60, 3, '{{user}}');
         const legacy = await userColl.findOne({ _id: this.user._id });
@@ -330,7 +343,7 @@ export class Oi33EnrollmentHandler extends Handler {
         }
         let submitted: Enrollment;
         try {
-            submitted = await submitEnrollment(this.user._id, domainOf(this), { realName, school, studentId,
+            submitted = await submitEnrollment(this.user._id, domainOf(this), { realName, school,
                 requestedGroups: requestedGroups.split(/[,，\n]/).map((g) => g.trim()).filter(Boolean) }, revision);
         } catch (e: any) { throw new ValidationError('enrollment', e.message); }
         // A delayed submit can read back a newer revision: never review it on
@@ -393,6 +406,14 @@ export class Oi33EnrollmentReviewHandler extends Handler {
         // decision or hide pending applications that still need a human.
         const filterStatus = this.args.status === 'approved' ? 'approved'
             : ['unapproved', 'pending', 'rejected'].includes(this.args.status) ? 'unapproved' : '';
+        if (/\/oi33\/enrollment\/review\/?$/i.test(this.request.path)) {
+            const query: Record<string, string> = {};
+            if (filterStatus) query.status = filterStatus;
+            if (filterName) query.name = filterName;
+            if (requestedPage > 1) query.page = String(requestedPage);
+            this.response.redirect = this.url('oi33_enrollment_review', { query });
+            return;
+        }
         const filter: any = { domainId: domainOf(this) };
         if (filterStatus === 'approved') filter.status = 'approved';
         else if (filterStatus === 'unapproved') filter.status = { $in: ['pending', 'rejected'] };
@@ -412,7 +433,8 @@ export class Oi33EnrollmentReviewHandler extends Handler {
             extend: '延长有效期', convert: '转为日常账号', reset_password: '重置密码' };
         const actionNotice = notice?.domainId === domainOf(this) && Date.now() - notice.at < 300000 && labels[notice.action]
             ? `${notice.realName || '学生'}（UID ${notice.uid}）：${labels[notice.action]}成功。${notice.action === 'reset_password' ? '下次登录须先修改密码。' : ''}` : '';
-        this.response.body = { enrollments, page, pages, total, filterStatus, filterName, passwordResetAllowedUids, actionNotice };
+        this.response.body = { enrollments: enrollments.map(({ studentId, ...entry }) => entry),
+            page, pages, total, filterStatus, filterName, passwordResetAllowedUids, actionNotice };
     }
 
     @requireSudo
@@ -459,11 +481,15 @@ export class Oi33EnrollmentReviewHandler extends Handler {
 }
 
 export async function apply(ctx: Context) {
-    applyLoginFeedback(ctx);
+    applyLoginFeedback(ctx, Types);
     await ensureEnrollmentIndexes();
     await pretestColl.createIndex({ uid: 1, domainId: 1, contestId: 1 });
-    ctx.Route('oi33_enrollment', '/oi33/enrollment', Oi33EnrollmentHandler, PRIV.PRIV_USER_PROFILE);
-    ctx.Route('oi33_enrollment_review', '/oi33/enrollment/review', Oi33EnrollmentReviewHandler, PRIV.PRIV_USER_PROFILE);
+    ctx.Route('oi33_enrollment', '/realname', Oi33EnrollmentHandler, PRIV.PRIV_USER_PROFILE);
+    ctx.Route('oi33_enrollment_review', '/realname/review', Oi33EnrollmentReviewHandler, PRIV.PRIV_USER_PROFILE);
+    // Reuse the exact handlers so old bookmarks redirect and open forms retain
+    // the same domain, origin, privilege and revision checks on submission.
+    ctx.Route('oi33_enrollment_legacy', '/oi33/enrollment', Oi33EnrollmentHandler, PRIV.PRIV_USER_PROFILE);
+    ctx.Route('oi33_enrollment_review_legacy', '/oi33/enrollment/review', Oi33EnrollmentReviewHandler, PRIV.PRIV_USER_PROFILE);
     const events = ctx as any;
     events.on('handler/before-prepare', (h: any) => enforceEnrollment(h));
     events.on('handler/before-operation', (h: any) => enforceEnrollment(h));

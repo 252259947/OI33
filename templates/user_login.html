@@ -19,7 +19,7 @@
         {% if model.system.get('server.login') %}
           <label class="oi33-field">
             用户名或邮箱
-            <input name="uname" type="text" value="{{ loginUsername }}" {% if not loginError %}autofocus{% endif %} autocomplete="username webauthn" required {% if loginError %}aria-describedby="oi33-login-error"{% endif %}>
+            <input name="uname" type="text" value="{{ loginUsername }}" {% if not loginError %}autofocus{% endif %} autocapitalize="none" spellcheck="false" autocomplete="username webauthn" required {% if loginError %}aria-describedby="oi33-login-error"{% endif %}>
           </label>
           <label class="oi33-field">
             {{ _('Password') }}

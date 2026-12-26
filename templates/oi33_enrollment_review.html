@@ -34,7 +34,7 @@
       {% elif entry.status == 'pending' and entry.autoReview.decision == 'review' %}
         <div class="oi33-enrollment__notice">自动审核转人工：{% if entry.autoReview.reason == 'staff' %}管理员账号需他人核验。{% elif entry.autoReview.reason == 'name_format' or entry.autoReview.reason == 'needs_review' %}未能确认姓名，请结合学生名册核实。{% else %}服务或配置暂不可用，请人工审核。{% endif %}</div>
       {% endif %}
-      <dl class="oi33-enrollment__details"><dt>学校</dt><dd>{{ entry.school or '未填写' }}</dd><dt>学号 / 名册编号</dt><dd>{{ entry.studentId or '未填写' }}</dd><dt>申请班型</dt><dd>{{ (entry.requestedGroups or []) | join('、') or '未填写' }}（仅申请，分配请前往班型管理）</dd>
+      <dl class="oi33-enrollment__details"><dt>学校</dt><dd>{{ entry.school or '未填写' }}</dd><dt>申请班型</dt><dd>{{ (entry.requestedGroups or []) | join('、') or '未填写' }}（仅申请，分配请前往班型管理）</dd>
         {% if entry.validUntil %}<dt>到期时间</dt><dd>{{ datetimeSpan(entry.validUntil)|safe }}</dd>{% endif %}
         {% if entry.rejectionReason %}<dt>审核意见</dt><dd>{{ entry.rejectionReason }}</dd>{% endif %}
       </dl>
@@ -42,7 +42,7 @@
       <form data-enrollment-action data-student-name="{{ entry.realName }}" data-student-uid="{{ entry._id }}" method="post" class="oi33-enrollment__review-form">
         {% include "partials/enrollment_review_return.html" %}
         <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}"><input type="hidden" name="uid" value="{{ entry._id }}"><input type="hidden" name="revision" value="{{ entry.revision }}">
-        <label>审核意见（退回时必填）<input class="textbox" name="reason" maxlength="1000" placeholder="例如：请补充与班级名册一致的学号"></label>
+        <label>审核意见（退回时必填）<input class="textbox" name="reason" maxlength="1000" placeholder="例如：请核对真实姓名后重新提交"></label>
         <div class="oi33-enrollment__actions"><button class="primary button" name="action" value="approve">核验通过</button><button class="button" name="action" value="reject">退回补充</button></div>
       </form>
       {% endif %}

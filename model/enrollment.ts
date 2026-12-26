@@ -34,12 +34,13 @@ export interface Enrollment extends EnrollmentAccess {
 export interface EnrollmentInput {
     realName: string;
     school?: string;
-    studentId?: string;
     requestedGroups?: string[];
 }
 export interface ProvisionEnrollmentInput extends EnrollmentInput {
     uid: number;
     domainId: string;
+    // Only the separate staff roster import accepts a student number.
+    studentId?: string;
     accountType?: EnrollmentAccountType;
     validFrom?: Date;
     validUntil?: Date;
@@ -67,7 +68,6 @@ export function normalizeEnrollmentInput(input: EnrollmentInput): EnrollmentInpu
     return {
         realName: cleanText(input.realName, 80, true),
         school: cleanText(input.school, 120),
-        studentId: cleanText(input.studentId, 80),
         requestedGroups: [...new Set((input.requestedGroups || []).map((g) => cleanText(g, 80, true)))],
     };
 }
@@ -203,6 +203,7 @@ export async function provisionEnrollment(input: ProvisionEnrollmentInput, opera
     if (!Number.isSafeInteger(input.uid) || input.uid <= 0 || !input.domainId) throw new Error('账号或域无效。');
     const now = new Date();
     const candidate: Enrollment = { _id: input.uid, domainId: input.domainId, ...clean, status: 'approved',
+        studentId: cleanText(input.studentId, 80),
         accountType: input.accountType || 'regular', enabled: true, contestScopes: input.contestScopes || [],
         revision: 1, createdAt: now, updatedAt: now, reviewedAt: now, reviewedBy: operatorUid,
         history: [{ revision: 1, action: 'provision', operator: operatorUid, at: now }],
